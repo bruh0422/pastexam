@@ -14,6 +14,13 @@
             <span class="title-text px-2">中山資工考古題系統</span>
             <span class="code-comment text-gray-500">*/</span>
           </h1>
+          <p
+            class="mt-2 mb-0 text-xs sm:text-sm tracking-wide flex align-items-center justify-content-center gap-1.5"
+            :class="isDarkTheme ? 'text-gray-400' : 'text-gray-600'"
+          >
+            <i class="pi pi-sign-in text-xs" />
+            <span>點擊右上角登入後開始使用</span>
+          </p>
         </div>
         <div class="code-container mt-5 flex align-items-start relative">
           <template v-if="isLoading">
@@ -53,13 +60,6 @@
             {{ language }}
           </div>
         </div>
-        <p
-          class="mt-4 text-center text-sm tracking-wide flex align-items-center justify-content-center gap-2"
-          :class="isDarkTheme ? 'text-gray-400' : 'text-gray-600'"
-        >
-          <i class="pi pi-sign-in text-xs" />
-          <span>點擊右上角登入後開始使用</span>
-        </p>
       </div>
     </div>
 
