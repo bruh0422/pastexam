@@ -504,4 +504,134 @@ describe('UploadArchiveDialog', () => {
       wrapper.unmount()
     })
   })
+
+  describe('batch upload mode', () => {
+    it('adds valid files, warns on invalid files, applies defaults, and uploads sequentially', async () => {
+      const wrapper = mountDialog()
+      const vm = wrapper.vm
+
+      vm.uploadMode = 'batch'
+      vm.form.category = 'freshman'
+      await flushPromises()
+      vm.form.subject = 'Calculus I'
+      await flushPromises()
+      vm.form.professor = 'Prof. Lin'
+      await flushPromises()
+
+      const validPdf = {
+        name: '112期中考.pdf',
+        size: 1024,
+        lastModified: 1,
+        type: 'application/pdf',
+        arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
+      }
+      const validDocx = {
+        name: '1006雙周測驗.docx',
+        size: 2048,
+        lastModified: 2,
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      }
+      const badExt = {
+        name: 'notes.txt',
+        size: 512,
+        lastModified: 3,
+        type: 'text/plain',
+      }
+      const oversized = {
+        name: 'huge.pdf',
+        size: 26 * 1024 * 1024,
+        lastModified: 4,
+        type: 'application/pdf',
+      }
+
+      vm.onBatchFilesSelect({ files: [validPdf, validDocx, badExt, oversized] })
+
+      expect(vm.batchItems).toHaveLength(2)
+      expect(vm.batchItems[0].academicYear).toBe(2023)
+      expect(vm.batchItems[0].type).toBe('midterm')
+      expect(vm.batchItems[1].academicYear).toBeNull()
+      expect(vm.batchItems[1].type).toBe('quiz')
+      expect(toastAddMock).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: 'warn', summary: '已略過 2 個無法使用的檔案' })
+      )
+
+      vm.batchDefaultYear = 2024
+      vm.applyBatchDefaults()
+      expect(vm.batchItems[0].academicYear).toBe(2024)
+      expect(vm.batchItems[1].academicYear).toBe(2024)
+
+      expect(vm.canBatchUpload).toBe(true)
+
+      archiveServiceMock.uploadArchive.mockClear()
+      await vm.handleBatchUpload()
+      await flushPromises()
+
+      expect(archiveServiceMock.uploadArchive).toHaveBeenCalledTimes(2)
+      expect(vm.batchItems.every((item) => item.status === 'success')).toBe(true)
+      expect(wrapper.emitted('upload-success')).toBeTruthy()
+      expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
+      expect(toastAddMock).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: 'success', summary: '批量上傳完成' })
+      )
+      wrapper.unmount()
+    })
+
+    it('keeps dialog open on partial failure and retries only failed items', async () => {
+      const wrapper = mountDialog()
+      const vm = wrapper.vm
+
+      vm.uploadMode = 'batch'
+      vm.form.category = 'freshman'
+      await flushPromises()
+      vm.form.subject = 'Calculus I'
+      await flushPromises()
+      vm.form.professor = 'Prof. Lin'
+      await flushPromises()
+
+      const file1 = {
+        name: '2022_midterm.docx',
+        size: 1024,
+        lastModified: 10,
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      }
+      const file2 = {
+        name: '2022_final.docx',
+        size: 1024,
+        lastModified: 11,
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      }
+
+      vm.onBatchFilesSelect({ files: [file1, file2] })
+      expect(vm.batchItems).toHaveLength(2)
+
+      archiveServiceMock.uploadArchive.mockClear()
+      archiveServiceMock.uploadArchive
+        .mockResolvedValueOnce({})
+        .mockRejectedValueOnce({
+          response: { status: 400, data: { detail: 'File is not a valid PDF' } },
+        })
+
+      await vm.handleBatchUpload()
+      await flushPromises()
+
+      expect(vm.batchItems[0].status).toBe('success')
+      expect(vm.batchItems[1].status).toBe('error')
+      expect(vm.batchItems[1].error).toBe('檔案不是有效的 PDF')
+      expect(wrapper.emitted('update:modelValue')).toBeFalsy()
+      expect(toastAddMock).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: 'warn', summary: '部分檔案上傳失敗' })
+      )
+
+      archiveServiceMock.uploadArchive.mockClear()
+      archiveServiceMock.uploadArchive.mockResolvedValueOnce({})
+
+      await vm.handleBatchUpload()
+      await flushPromises()
+
+      expect(archiveServiceMock.uploadArchive).toHaveBeenCalledTimes(1)
+      expect(vm.batchItems[1].status).toBe('success')
+      expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
+      wrapper.unmount()
+    })
+  })
 })
