@@ -112,6 +112,23 @@
             </div>
             <PanelMenu v-else :model="mobileMenuItems" multiple class="w-full" />
           </div>
+
+          <!-- Fixed upload section for mobile -->
+          <div v-if="isAuthenticatedRef" class="upload-section p-3">
+            <Button
+              icon="pi pi-cloud-upload"
+              label="上傳考古題"
+              severity="success"
+              @click="
+                () => {
+                  sidebarVisible = false
+                  showUploadDialog = true
+                }
+              "
+              class="w-full"
+              size="small"
+            />
+          </div>
         </div>
       </Drawer>
 
