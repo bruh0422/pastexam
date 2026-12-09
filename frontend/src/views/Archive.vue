@@ -388,13 +388,7 @@
                 <label>考試類型</label>
                 <Select
                   v-model="editForm.type"
-                  :options="[
-                    { name: '期中考', value: 'midterm' },
-                    { name: '期末考', value: 'final' },
-                    { name: '小考', value: 'quiz' },
-                    { name: '教材', value: 'material' },
-                    { name: '其他', value: 'other' },
-                  ]"
+                  :options="archiveTypeOptions"
                   optionLabel="name"
                   optionValue="value"
                   placeholder="選擇考試或資料類型"
@@ -489,6 +483,7 @@ import { useTheme } from '../utils/useTheme'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
 import { useCourseCategories } from '../utils/useCourseCategories'
+import { useArchiveTypes } from '../utils/useArchiveTypes'
 import {
   STORAGE_KEYS,
   getLocalJson,
@@ -603,28 +598,8 @@ const {
 
 const coursesList = ref({})
 
-const archiveTypeConfig = {
-  midterm: {
-    name: '期中考',
-    severity: 'secondary',
-  },
-  final: {
-    name: '期末考',
-    severity: 'secondary',
-  },
-  quiz: {
-    name: '小考',
-    severity: 'secondary',
-  },
-  material: {
-    name: '教材',
-    severity: 'info',
-  },
-  other: {
-    name: '其他',
-    severity: 'secondary',
-  },
-}
+const { archiveTypeOptions, archiveTypeConfig, fetchArchiveTypes, getArchiveTypePriority } =
+  useArchiveTypes()
 
 const years = ref([])
 const professors = ref([])
@@ -817,17 +792,8 @@ const groupedArchives = computed(() => {
 
   Object.values(groups).forEach((group) => {
     group.list.sort((a, b) => {
-      // Define exam type priority
-      const typePriority = {
-        midterm: 1,
-        final: 2,
-        quiz: 3,
-        material: 4,
-        other: 5,
-      }
-
-      const aPriority = typePriority[a.type] || 5
-      const bPriority = typePriority[b.type] || 5
+      const aPriority = getArchiveTypePriority(a.type)
+      const bPriority = getArchiveTypePriority(b.type)
 
       if (aPriority !== bPriority) {
         return aPriority - bPriority
@@ -963,9 +929,9 @@ async function fetchArchives() {
       }))
 
     archiveTypes.value = Array.from(uniqueTypes)
-      .sort()
+      .sort((a, b) => getArchiveTypePriority(a) - getArchiveTypePriority(b))
       .map((type) => ({
-        name: archiveTypeConfig[type]?.name || type,
+        name: archiveTypeConfig.value[type]?.name || type,
         code: type,
       }))
   } catch (error) {
@@ -1401,7 +1367,7 @@ const handleEdit = async () => {
 
     // If transfer was performed, refresh the course list to show the new course
     if (transferred) {
-      await Promise.all([fetchCategories(), fetchCourses()])
+      await Promise.all([fetchCategories(), fetchArchiveTypes(), fetchCourses()])
     }
 
     closeEditDialog()
@@ -1434,7 +1400,7 @@ onMounted(async () => {
   const user = getCurrentUser()
   isAdmin.value = user?.is_admin || false
   checkAuthentication()
-  await Promise.all([fetchCategories(), fetchCourses()])
+  await Promise.all([fetchCategories(), fetchArchiveTypes(), fetchCourses()])
 
   const subjectData = getLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT)
   if (subjectData) {
@@ -1471,7 +1437,7 @@ async function handleUploadSuccess() {
     courseName: selectedSubject.value,
   })
 
-  await Promise.all([fetchCategories(), fetchCourses()])
+  await Promise.all([fetchCategories(), fetchArchiveTypes(), fetchCourses()])
   shouldResetPanels.value = true
   if (selectedCourse.value) {
     await fetchArchives()

@@ -189,4 +189,96 @@ describe('Archives & R2 routes', () => {
     expect(list[0].archive_type).toBe('material');
     expect(list[0].file_ext).toBe('pptx');
   });
+
+  it('supports dynamic archive types CRUD/reorder and .docx uploads under homework', async () => {
+    const { env } = createTestEnv();
+    const token = await loginAdmin(env);
+    const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+
+    const listTypesRes = await app.request('/api/archives/types', { headers: { Authorization: `Bearer ${token}` } }, env);
+    expect(listTypesRes.status).toBe(200);
+    const initialTypes = (await listTypesRes.json()) as Array<{ key: string; name: string }>;
+    expect(initialTypes.some((t) => t.key === 'homework' && t.name === '作業')).toBe(true);
+
+    // Create custom archive type
+    const createRes = await app.request(
+      '/api/archives/admin/types',
+      {
+        method: 'POST',
+        headers: auth,
+        body: JSON.stringify({ key: 'lab_report', name: '實驗報告', severity: 'info', sort_order: 10 }),
+      },
+      env
+    );
+    expect(createRes.status).toBe(200);
+    const createdType = (await createRes.json()) as { key: string; name: string };
+    expect(createdType.key).toBe('lab_report');
+
+    // Update archive type
+    const updateRes = await app.request(
+      '/api/archives/admin/types/lab_report',
+      { method: 'PUT', headers: auth, body: JSON.stringify({ name: '實驗與報告', severity: 'success' }) },
+      env
+    );
+    expect(updateRes.status).toBe(200);
+
+    // Reorder archive types
+    const reorderRes = await app.request(
+      '/api/archives/admin/types/reorder',
+      {
+        method: 'PUT',
+        headers: auth,
+        body: JSON.stringify({ keys: ['lab_report', ...initialTypes.map((t) => t.key)] }),
+      },
+      env
+    );
+    expect(reorderRes.status).toBe(200);
+    const reordered = (await reorderRes.json()) as Array<{ key: string; sort_order: number }>;
+    expect(reordered[0].key).toBe('lab_report');
+    expect(reordered[0].sort_order).toBe(1);
+
+    // Upload .docx under homework type
+    const docxBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
+    const form = new FormData();
+    form.append(
+      'file',
+      new File(
+        [docxBytes],
+        'hw1.docx',
+        { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }
+      )
+    );
+    form.append('subject', '離散數學');
+    form.append('category', 'freshman_fall');
+    form.append('professor', '未知教授');
+    form.append('archive_type', 'homework');
+    form.append('has_answers', 'false');
+    form.append('filename', 'Homework 1');
+    form.append('academic_year', '2025');
+
+    const uploadRes = await app.request(
+      '/api/archives/upload',
+      { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form },
+      env
+    );
+    expect(uploadRes.status).toBe(200);
+    const uploaded = (await uploadRes.json()) as { archive: { archive_type: string; file_ext: string } };
+    expect(uploaded.archive.archive_type).toBe('homework');
+    expect(uploaded.archive.file_ext).toBe('docx');
+
+    // Guard prevents deleting in-use archive type, allows deleting unused one
+    const blockedDelRes = await app.request(
+      '/api/archives/admin/types/homework',
+      { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } },
+      env
+    );
+    expect(blockedDelRes.status).toBe(400);
+
+    const delUnusedRes = await app.request(
+      '/api/archives/admin/types/lab_report',
+      { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } },
+      env
+    );
+    expect(delUnusedRes.status).toBe(200);
+  });
 });

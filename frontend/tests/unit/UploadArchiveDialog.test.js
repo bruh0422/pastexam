@@ -412,11 +412,11 @@ describe('UploadArchiveDialog', () => {
       )
       expect(vm.form.file).toEqual(previous)
 
-      const docx = { name: 'notes.docx', size: 10, type: 'application/msword' }
-      vm.onFileSelect({ originalEvent: { dataTransfer: { files: [docx] } }, files: [] })
+      const badFile = { name: 'virus.exe', size: 10, type: 'application/x-msdownload' }
+      vm.onFileSelect({ originalEvent: { dataTransfer: { files: [badFile] } }, files: [] })
       await flushPromises()
       expect(toastAddMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ detail: '僅接受 PDF、PPT、PPTX 或 ZIP 檔案' })
+        expect.objectContaining({ detail: '僅接受 PDF、DOCX、PPT、PPTX 或 ZIP 檔案' })
       )
       expect(vm.form.file).toEqual(previous)
 
@@ -489,6 +489,7 @@ describe('UploadArchiveDialog', () => {
       }
 
       expect(vm.getTypeName('material')).toBe('教材')
+      expect(vm.getTypeName('homework')).toBe('作業')
       expect(vm.isSelectedFilePdf).toBe(false)
 
       pdfLoadMock.mockClear()

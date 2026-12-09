@@ -34,6 +34,27 @@ export async function courseCategoryExists(db: D1Database, value: unknown): Prom
   return Boolean(row);
 }
 
+export async function archiveTypeExists(db: D1Database, value: unknown): Promise<boolean> {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  const row = await db
+    .prepare('SELECT key FROM archive_types WHERE key = ? LIMIT 1')
+    .bind(value.trim())
+    .first<{ key: string }>();
+  return Boolean(row);
+}
+
+export const SLUG_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+
+export function generateKeyFromName(name: string, fallbackPrefix: string): string {
+  const asciiSlug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 24);
+  const suffix = crypto.randomUUID().slice(0, 6);
+  return asciiSlug ? `${asciiSlug}_${suffix}` : `${fallbackPrefix}_${suffix}`;
+}
+
 export function isCategorySeverity(value: unknown): value is CategorySeverity {
   return typeof value === 'string' && (CATEGORY_SEVERITIES as readonly string[]).includes(value);
 }

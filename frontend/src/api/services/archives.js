@@ -1,6 +1,10 @@
 import { api } from './client'
 
 export const archiveService = {
+  listTypes() {
+    return api.get('/archives/types')
+  },
+
   uploadArchive(formData) {
     return api.post('/archives/upload', formData, {
       headers: {

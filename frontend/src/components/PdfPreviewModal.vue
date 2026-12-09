@@ -181,6 +181,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { VuePDF, usePDF } from '@tato30/vue-pdf/minimal'
 import '@tato30/vue-pdf/style.css'
 import { useUnauthorizedEvent } from '../utils/useUnauthorizedEvent'
+import { useArchiveTypes } from '../utils/useArchiveTypes'
 import ArchiveDiscussionPanel from './ArchiveDiscussionPanel.vue'
 import { getBooleanPreference } from '../utils/usePreferences'
 import { STORAGE_KEYS } from '../utils/storage'
@@ -265,16 +266,11 @@ const discussionEnabled = computed(
   () => props.showDiscussion && Boolean(props.courseId) && Boolean(props.archiveId)
 )
 
+const { getArchiveTypeName } = useArchiveTypes()
+
 const archiveTypeLabel = computed(() => {
-  const archiveTypeKey = (props.archiveType || '').trim().toLowerCase()
-  const map = {
-    midterm: '期中考',
-    final: '期末考',
-    quiz: '小考',
-    material: '教材',
-    other: '其他',
-  }
-  return map[archiveTypeKey] || (props.archiveType || '').trim()
+  const raw = (props.archiveType || '').trim()
+  return raw ? getArchiveTypeName(raw.toLowerCase()) || raw : ''
 })
 
 const metaTextItems = computed(() => {

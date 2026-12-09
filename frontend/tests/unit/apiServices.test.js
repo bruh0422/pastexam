@@ -81,6 +81,9 @@ describe('API service wrappers', () => {
   })
 
   it('archiveService proxies to API client', () => {
+    archiveService.listTypes()
+    expect(getMock).toHaveBeenCalledWith('/archives/types')
+
     const formData = new FormData()
     archiveService.uploadArchive(formData)
     expect(postMock).toHaveBeenCalledWith(
@@ -279,6 +282,28 @@ describe('API service wrappers', () => {
     adminService.reorderCategories(['general', 'freshman'])
     expect(putMock).toHaveBeenCalledWith('/courses/admin/categories/reorder', {
       keys: ['general', 'freshman'],
+    })
+
+    adminService.getArchiveTypes()
+    expect(getMock).toHaveBeenCalledWith('/archives/admin/types')
+
+    adminService.createArchiveType({ key: 'lab', name: '實驗' })
+    expect(postMock).toHaveBeenCalledWith('/archives/admin/types', {
+      key: 'lab',
+      name: '實驗',
+    })
+
+    adminService.updateArchiveType('lab', { name: '上機考' })
+    expect(putMock).toHaveBeenCalledWith('/archives/admin/types/lab', {
+      name: '上機考',
+    })
+
+    adminService.deleteArchiveType('lab')
+    expect(deleteMock).toHaveBeenCalledWith('/archives/admin/types/lab')
+
+    adminService.reorderArchiveTypes(['homework', 'midterm'])
+    expect(putMock).toHaveBeenCalledWith('/archives/admin/types/reorder', {
+      keys: ['homework', 'midterm'],
     })
   })
 })

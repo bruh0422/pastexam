@@ -441,6 +441,7 @@ import {
 import { renderExamMarkdown, printExam } from '../utils/examMarkdown'
 import { getCurrentUser } from '../utils/auth'
 import { useCourseCategories } from '../utils/useCourseCategories'
+import { useArchiveTypes } from '../utils/useArchiveTypes'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('./PdfPreviewModal.vue'))
 
@@ -505,16 +506,7 @@ const headerMetaItems = computed(() => {
   ].filter(Boolean)
 })
 
-const archiveTypeMap = {
-  midterm: '期中考',
-  final: '期末考',
-  quiz: '小考',
-  other: '其他',
-}
-
-const getArchiveTypeName = (type) => {
-  return archiveTypeMap[type] || type
-}
+const { getArchiveTypeName, fetchArchiveTypes } = useArchiveTypes()
 
 const availableCourses = computed(() => {
   if (!form.value.category || !props.coursesList) return []
@@ -1295,6 +1287,7 @@ const handleVisibleChange = async (newVal) => {
     loadApiKeyStatus()
     loadAvailableModels()
     fetchCategories()
+    fetchArchiveTypes()
 
     // Check for unfinished task when modal opens
     let savedTask = loadTaskFromStorage()

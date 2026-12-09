@@ -20,6 +20,26 @@ export const reorderCategories = (keys) => {
   return api.put('/courses/admin/categories/reorder', { keys })
 }
 
+export const getArchiveTypes = () => {
+  return api.get('/archives/admin/types')
+}
+
+export const createArchiveType = (typeData) => {
+  return api.post('/archives/admin/types', typeData)
+}
+
+export const updateArchiveType = (key, typeData) => {
+  return api.put(`/archives/admin/types/${encodeURIComponent(key)}`, typeData)
+}
+
+export const deleteArchiveType = (key) => {
+  return api.delete(`/archives/admin/types/${encodeURIComponent(key)}`)
+}
+
+export const reorderArchiveTypes = (keys) => {
+  return api.put('/archives/admin/types/reorder', { keys })
+}
+
 export const getCourses = () => {
   return api.get('/courses/admin/courses')
 }

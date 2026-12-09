@@ -10,7 +10,7 @@ export const COURSE_CATEGORIES = [
 
 export type CourseCategory = (typeof COURSE_CATEGORIES)[number];
 
-export const ARCHIVE_TYPES = ['quiz', 'midterm', 'final', 'material', 'other'] as const;
+export const ARCHIVE_TYPES = ['quiz', 'midterm', 'final', 'homework', 'material', 'other'] as const;
 export type ArchiveType = (typeof ARCHIVE_TYPES)[number];
 
 export const CATEGORY_SEVERITIES = [
@@ -84,6 +84,13 @@ export interface CourseCategoryRow {
   sort_order: number;
 }
 
+export interface ArchiveTypeRow {
+  key: string;
+  name: string;
+  severity: string;
+  sort_order: number;
+}
+
 export interface CourseRow {
   id: number;
   name: string;
@@ -95,7 +102,7 @@ export interface ArchiveRow {
   id: number;
   name: string;
   academic_year: number;
-  archive_type: ArchiveType;
+  archive_type: string;
   professor: string;
   has_answers: number;
   download_count: number;

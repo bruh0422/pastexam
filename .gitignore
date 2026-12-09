@@ -24,5 +24,6 @@ worker/.dev.vars
 
 # Misc
 backup/
+import-data/
 frontend/playwright/.auth
 *.temp

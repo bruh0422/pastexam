@@ -11,10 +11,10 @@ import {
 import { requireAdmin, requireAuth } from '../middleware/auth';
 import { signR2Url } from '../utils/crypto';
 import {
+  archiveTypeExists,
   checkRateLimit,
   courseCategoryExists,
   getFileExtension,
-  isArchiveType,
   isCategorySeverity,
   normalizeName,
   nowIso,
@@ -608,8 +608,8 @@ courses.patch('/:course_id/archives/:archive_id', requireAdmin, async (c) => {
 
   let nextType = existing.archive_type;
   if (fields.archive_type !== undefined && fields.archive_type !== null && String(fields.archive_type).trim() !== '') {
-    const t = String(fields.archive_type).trim();
-    if (!isArchiveType(t)) return c.json({ detail: 'Invalid archive_type' }, 400);
+    const t = String(fields.archive_type).trim().toLowerCase();
+    if (!(await archiveTypeExists(c.env.DB, t))) return c.json({ detail: 'Invalid archive_type' }, 400);
     nextType = t;
   }
 
@@ -898,10 +898,12 @@ courses.post('/:course_id/messages', async (c) => {
   }
 
   const user = c.get('user');
-  const rate = await checkRateLimit(c.env.DB, `course_msg:${user.id}`, 10, 60, true);
-  if (!rate.allowed) {
-    c.header('Retry-After', String(rate.retryAfter));
-    return c.json({ detail: '發送留言過於頻繁，請稍後再試' }, 429);
+  if (!user.is_admin) {
+    const rate = await checkRateLimit(c.env.DB, `course_msg:${user.id}`, 10, 60, true);
+    if (!rate.allowed) {
+      c.header('Retry-After', String(rate.retryAfter));
+      return c.json({ detail: '發送留言過於頻繁，請稍後再試' }, 429);
+    }
   }
 
   const now = nowIso();

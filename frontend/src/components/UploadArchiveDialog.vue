@@ -120,13 +120,7 @@
                 <label>考試類型</label>
                 <Select
                   v-model="form.type"
-                  :options="[
-                    { name: '期中考', value: 'midterm' },
-                    { name: '期末考', value: 'final' },
-                    { name: '小考', value: 'quiz' },
-                    { name: '教材', value: 'material' },
-                    { name: '其他', value: 'other' },
-                  ]"
+                  :options="archiveTypeOptions"
                   optionLabel="name"
                   optionValue="value"
                   placeholder="選擇考試或資料類型"
@@ -190,7 +184,7 @@
             <div class="flex flex-column gap-4">
               <FileUpload
                 ref="fileUpload"
-                accept=".pdf,.ppt,.pptx,.zip,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/zip"
+                accept=".pdf,.docx,.ppt,.pptx,.zip,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/zip"
                 :maxFileSize="25 * 1024 * 1024"
                 class="w-full"
                 @select="onFileSelect"
@@ -254,7 +248,7 @@
                     ></i>
                     <p class="m-0 text-600">將檔案拖放至此處以上傳</p>
                     <p class="m-0 text-sm text-500 mt-2">
-                      支援 PDF、PPT、PPTX、ZIP 檔案，檔案大小最大 25MB
+                      支援 PDF、DOCX、PPT、PPTX、ZIP 檔案，檔案大小最大 25MB
                     </p>
                   </div>
                 </template>
@@ -363,6 +357,7 @@ import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
 import { useMountOnce } from '../utils/useMountOnce'
 import { useCourseCategories } from '../utils/useCourseCategories'
+import { useArchiveTypes } from '../utils/useArchiveTypes'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('./PdfPreviewModal.vue'))
 
@@ -381,6 +376,7 @@ const emit = defineEmits(['update:modelValue', 'upload-success'])
 
 const toast = useToast()
 const { categoryOptions, fetchCategories, getCategoryName } = useCourseCategories()
+const { archiveTypeOptions, fetchArchiveTypes, getArchiveTypeName: getTypeName } = useArchiveTypes()
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024
 
@@ -391,6 +387,8 @@ const UPLOAD_ERROR_MESSAGES = {
   'File is not a valid PDF': '檔案不是有效的 PDF',
   'Only PDF files are allowed': '僅接受 PDF 檔案',
   'Only .pdf, .ppt, .pptx, and .zip files are allowed': '僅接受 PDF、PPT、PPTX 或 ZIP 檔案',
+  'Only .pdf, .docx, .ppt, .pptx, and .zip files are allowed':
+    '僅接受 PDF、DOCX、PPT、PPTX 或 ZIP 檔案',
 }
 
 class PdfPrepareError extends Error {}
@@ -403,14 +401,15 @@ const isSelectedFilePdf = computed(() => isPdfFile(form.value.file))
 const describeInvalidFile = (file) => {
   const allowed =
     isPdfFile(file) ||
-    /\.(ppt|pptx|zip)$/i.test(file.name || '') ||
+    /\.(docx|ppt|pptx|zip)$/i.test(file.name || '') ||
     [
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       'application/vnd.ms-powerpoint',
       'application/vnd.openxmlformats-officedocument.presentationml.presentation',
       'application/zip',
       'application/x-zip-compressed',
     ].includes(file.type)
-  if (!allowed) return '僅接受 PDF、PPT、PPTX 或 ZIP 檔案'
+  if (!allowed) return '僅接受 PDF、DOCX、PPT、PPTX 或 ZIP 檔案'
   if (file.size > MAX_FILE_BYTES) return '檔案超過 25MB 上限'
   return null
 }
@@ -504,17 +503,6 @@ const canUpload = computed(() => {
 function validateFilename() {
   const regex = /^[a-z]+[0-9]*$/
   isFilenameValid.value = regex.test(form.value.filename)
-}
-
-function getTypeName(code) {
-  const types = {
-    midterm: '期中考',
-    final: '期末考',
-    quiz: '小考',
-    material: '教材',
-    other: '其他',
-  }
-  return types[code] || code
 }
 
 function formatFileSize(bytes) {
@@ -730,6 +718,7 @@ watch(
   (newValue, oldValue) => {
     if (newValue === true) {
       void fetchCategories()
+      void fetchArchiveTypes()
     }
     if (oldValue === true && newValue === false) {
       resetForm()

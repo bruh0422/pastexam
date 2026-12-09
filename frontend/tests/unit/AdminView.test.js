@@ -48,6 +48,13 @@ const deleteCategoryMock = vi.hoisted(() => vi.fn())
 const reorderCategoriesMock = vi.hoisted(() => vi.fn())
 const listCategoriesMock = vi.hoisted(() => vi.fn())
 
+const getArchiveTypesMock = vi.hoisted(() => vi.fn())
+const createArchiveTypeMock = vi.hoisted(() => vi.fn())
+const updateArchiveTypeMock = vi.hoisted(() => vi.fn())
+const deleteArchiveTypeMock = vi.hoisted(() => vi.fn())
+const reorderArchiveTypesMock = vi.hoisted(() => vi.fn())
+const listArchiveTypesMock = vi.hoisted(() => vi.fn())
+
 const getUsersMock = vi.hoisted(() => vi.fn())
 const createUserMock = vi.hoisted(() => vi.fn())
 const updateUserMock = vi.hoisted(() => vi.fn())
@@ -111,8 +118,16 @@ vi.mock('@/api', () => ({
   updateCategory: updateCategoryMock,
   deleteCategory: deleteCategoryMock,
   reorderCategories: reorderCategoriesMock,
+  getArchiveTypes: getArchiveTypesMock,
+  createArchiveType: createArchiveTypeMock,
+  updateArchiveType: updateArchiveTypeMock,
+  deleteArchiveType: deleteArchiveTypeMock,
+  reorderArchiveTypes: reorderArchiveTypesMock,
   courseService: {
     listCategories: listCategoriesMock,
+  },
+  archiveService: {
+    listTypes: listArchiveTypesMock,
   },
   getUsers: getUsersMock,
   createUser: createUserMock,
@@ -170,6 +185,19 @@ describe('AdminView', () => {
     deleteCategoryMock.mockResolvedValue({ data: { status: 'deleted' } })
     reorderCategoriesMock.mockResolvedValue({
       data: [defaultCategories[1], defaultCategories[0]],
+    })
+
+    const defaultArchiveTypes = [
+      { key: 'midterm', name: '期中考', severity: 'secondary', sort_order: 1 },
+      { key: 'homework', name: '作業', severity: 'warning', sort_order: 4 },
+    ]
+    getArchiveTypesMock.mockResolvedValue({ data: defaultArchiveTypes })
+    listArchiveTypesMock.mockResolvedValue({ data: defaultArchiveTypes })
+    createArchiveTypeMock.mockResolvedValue({ data: { key: 'lab', name: '實驗' } })
+    updateArchiveTypeMock.mockResolvedValue({ data: { key: 'homework', name: '課後作業' } })
+    deleteArchiveTypeMock.mockResolvedValue({ data: { status: 'deleted' } })
+    reorderArchiveTypesMock.mockResolvedValue({
+      data: [defaultArchiveTypes[1], defaultArchiveTypes[0]],
     })
 
     getUsersMock.mockResolvedValue({
@@ -678,6 +706,58 @@ describe('AdminView', () => {
       ],
     })
     expect(wrapper.vm.categories[0].key).toBe('graduate')
+
+    wrapper.unmount()
+  })
+
+  it('manages archive types from admin dialog', async () => {
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    await wrapper.vm.openArchiveTypeManager()
+    expect(getArchiveTypesMock).toHaveBeenCalled()
+    expect(wrapper.vm.showArchiveTypeManagerDialog).toBe(true)
+
+    wrapper.vm.openCreateArchiveTypeDialog()
+    wrapper.vm.archiveTypeForm = {
+      key: 'lab',
+      name: '實驗報告',
+      severity: 'info',
+      sort_order: 7,
+    }
+    await wrapper.vm.saveArchiveType()
+    expect(createArchiveTypeMock).toHaveBeenCalledWith({
+      key: 'lab',
+      name: '實驗報告',
+      severity: 'info',
+      sort_order: 7,
+    })
+
+    wrapper.vm.openEditArchiveTypeDialog({
+      key: 'homework',
+      name: '作業',
+      severity: 'warning',
+      sort_order: 4,
+    })
+    wrapper.vm.archiveTypeForm.name = '課後作業'
+    await wrapper.vm.saveArchiveType()
+    expect(updateArchiveTypeMock).toHaveBeenCalledWith('homework', {
+      name: '課後作業',
+      severity: 'warning',
+      sort_order: 4,
+    })
+
+    await wrapper.vm.confirmDeleteArchiveType({ key: 'lab', name: '實驗報告' })
+    expect(deleteArchiveTypeMock).toHaveBeenCalledWith('lab')
+
+    await wrapper.vm.onArchiveTypeRowReorder({
+      value: [
+        { key: 'homework', name: '作業', severity: 'warning', sort_order: 4 },
+        { key: 'midterm', name: '期中考', severity: 'secondary', sort_order: 1 },
+      ],
+    })
+    expect(reorderArchiveTypesMock).toHaveBeenCalledWith(['homework', 'midterm'])
+    expect(wrapper.vm.archiveTypes[0].key).toBe('homework')
 
     wrapper.unmount()
   })

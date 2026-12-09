@@ -30,11 +30,19 @@
                 </div>
                 <div class="flex flex-column md:flex-row gap-2 w-full md:w-auto">
                   <Button
-                    label="管理類別"
+                    label="管理課程類別"
                     icon="pi pi-tags"
                     severity="secondary"
                     outlined
                     @click="openCategoryManager"
+                    class="w-full md:w-auto"
+                  />
+                  <Button
+                    label="管理檔案類型"
+                    icon="pi pi-folder-open"
+                    severity="secondary"
+                    outlined
+                    @click="openArchiveTypeManager"
                     class="w-full md:w-auto"
                   />
                   <Button
@@ -706,6 +714,138 @@
           />
         </div>
       </Dialog>
+
+      <Dialog
+        :visible="showArchiveTypeManagerDialog"
+        @update:visible="showArchiveTypeManagerDialog = $event"
+        :modal="true"
+        :draggable="false"
+        header="管理檔案類型"
+        :style="{ width: '760px', maxWidth: '95vw' }"
+        :autoFocus="false"
+      >
+        <div class="flex justify-content-between align-items-center mb-3 gap-2">
+          <span class="text-sm" style="color: var(--text-secondary)">
+            可拖曳左側圖示調整排序，或新增／編輯考試與資料類型（例如：期中考、作業、教材）
+          </span>
+          <Button
+            label="新增類型"
+            icon="pi pi-plus"
+            severity="success"
+            size="small"
+            @click="openCreateArchiveTypeDialog"
+          />
+        </div>
+
+        <DataTable
+          :value="archiveTypes"
+          :loading="archiveTypesLoading || archiveTypesReordering"
+          dataKey="key"
+          @row-reorder="onArchiveTypeRowReorder"
+          tableStyle="min-width: 34rem"
+        >
+          <Column rowReorder headerStyle="width: 3rem" :reorderableColumn="false" />
+          <Column field="sort_order" header="排序" style="width: 4rem" />
+          <Column field="name" header="類型名稱" />
+          <Column header="標籤預覽" style="width: 7rem">
+            <template #body="{ data }">
+              <Tag :severity="data.severity || 'secondary'">{{ data.name }}</Tag>
+            </template>
+          </Column>
+          <Column field="key" header="識別碼" />
+          <Column header="操作" style="width: 10rem">
+            <template #body="{ data }">
+              <div class="flex gap-2">
+                <Button
+                  icon="pi pi-pencil"
+                  severity="warning"
+                  size="small"
+                  @click="openEditArchiveTypeDialog(data)"
+                  aria-label="編輯類型"
+                />
+                <Button
+                  icon="pi pi-trash"
+                  severity="danger"
+                  size="small"
+                  @click="confirmDeleteArchiveType(data)"
+                  aria-label="刪除類型"
+                />
+              </div>
+            </template>
+          </Column>
+        </DataTable>
+      </Dialog>
+
+      <Dialog
+        :visible="showArchiveTypeFormDialog"
+        @update:visible="showArchiveTypeFormDialog = $event"
+        :modal="true"
+        :draggable="false"
+        :closeOnEscape="false"
+        :header="editingArchiveType ? '編輯檔案類型' : '新增檔案類型'"
+        :style="{ width: '450px', maxWidth: '90vw' }"
+        :autoFocus="false"
+      >
+        <div class="flex flex-column gap-4">
+          <div class="flex flex-column gap-2">
+            <label>類型名稱</label>
+            <InputText
+              v-model="archiveTypeForm.name"
+              placeholder="例如：作業、上機考、實驗報告"
+              class="w-full"
+              :class="{ 'p-invalid': archiveTypeFormErrors.name }"
+            />
+            <small v-if="archiveTypeFormErrors.name" class="p-error">
+              {{ archiveTypeFormErrors.name }}
+            </small>
+          </div>
+
+          <div v-if="!editingArchiveType" class="flex flex-column gap-2">
+            <label>識別碼（選填，英文小寫）</label>
+            <InputText
+              v-model="archiveTypeForm.key"
+              placeholder="例如：lab_exam（留空自動產生）"
+              class="w-full"
+              :class="{ 'p-invalid': archiveTypeFormErrors.key }"
+            />
+            <small v-if="archiveTypeFormErrors.key" class="p-error">
+              {{ archiveTypeFormErrors.key }}
+            </small>
+          </div>
+
+          <div class="flex flex-column gap-2">
+            <label>標籤顏色</label>
+            <Select
+              v-model="archiveTypeForm.severity"
+              :options="categorySeverityOptions"
+              optionLabel="label"
+              optionValue="value"
+              class="w-full"
+            />
+          </div>
+
+          <div class="flex flex-column gap-2">
+            <label>排序（數字越小越前面）</label>
+            <InputText v-model="archiveTypeForm.sort_order" type="number" class="w-full" />
+          </div>
+        </div>
+
+        <div class="flex pt-6 justify-end gap-2.5">
+          <Button
+            label="取消"
+            icon="pi pi-times"
+            severity="secondary"
+            @click="closeArchiveTypeFormDialog"
+          />
+          <Button
+            :label="editingArchiveType ? '更新' : '新增'"
+            :icon="editingArchiveType ? 'pi pi-check' : 'pi pi-plus'"
+            severity="success"
+            @click="saveArchiveType"
+            :loading="archiveTypeSaveLoading"
+          />
+        </div>
+      </Dialog>
     </div>
   </div>
 </template>
@@ -727,6 +867,11 @@ import {
   updateCategory,
   deleteCategory,
   reorderCategories,
+  getArchiveTypes,
+  createArchiveType,
+  updateArchiveType,
+  deleteArchiveType,
+  reorderArchiveTypes,
   getCourses,
   createCourse,
   updateCourse,
@@ -739,6 +884,7 @@ import {
   notificationService,
 } from '../api'
 import { useCourseCategories } from '../utils/useCourseCategories'
+import { useArchiveTypes } from '../utils/useArchiveTypes'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { STORAGE_KEYS, getLocalItem, setLocalItem } from '../utils/storage'
 
@@ -845,6 +991,7 @@ const currentTab = ref(getInitialTab())
 
 const { categories, categoryOptions, setCategories, getCategoryName, getCategorySeverity } =
   useCourseCategories()
+const { archiveTypes, setArchiveTypes } = useArchiveTypes()
 
 const showCategoryManagerDialog = ref(false)
 const categoriesLoading = ref(false)
@@ -860,6 +1007,20 @@ const categoryForm = ref({
   sort_order: '1',
 })
 const categoryFormErrors = ref({})
+
+const showArchiveTypeManagerDialog = ref(false)
+const archiveTypesLoading = ref(false)
+const archiveTypesReordering = ref(false)
+const showArchiveTypeFormDialog = ref(false)
+const editingArchiveType = ref(null)
+const archiveTypeSaveLoading = ref(false)
+const archiveTypeForm = ref({
+  key: '',
+  name: '',
+  severity: 'secondary',
+  sort_order: '1',
+})
+const archiveTypeFormErrors = ref({})
 
 const categorySeverityOptions = [
   { label: '藍（info）', value: 'info' },
@@ -1003,6 +1164,175 @@ const loadCategories = async () => {
   } finally {
     categoriesLoading.value = false
   }
+}
+
+const loadArchiveTypes = async () => {
+  if (typeof getArchiveTypes !== 'function') return
+  archiveTypesLoading.value = true
+  try {
+    const response = await getArchiveTypes()
+    if (Array.isArray(response?.data)) {
+      setArchiveTypes(response.data)
+    }
+  } catch (error) {
+    console.error('載入檔案類型失敗:', error)
+  } finally {
+    archiveTypesLoading.value = false
+  }
+}
+
+const openArchiveTypeManager = async () => {
+  showArchiveTypeManagerDialog.value = true
+  await loadArchiveTypes()
+}
+
+const onArchiveTypeRowReorder = async (event) => {
+  const reordered = Array.isArray(event?.value) ? event.value : null
+  if (!reordered || reordered.length === 0) return
+
+  const previous = [...archiveTypes.value]
+  setArchiveTypes(
+    reordered.map((type, index) => ({
+      ...type,
+      sort_order: index + 1,
+    }))
+  )
+
+  if (typeof reorderArchiveTypes !== 'function') return
+  archiveTypesReordering.value = true
+  try {
+    const response = await reorderArchiveTypes(reordered.map((type) => type.key))
+    if (Array.isArray(response?.data)) {
+      setArchiveTypes(response.data)
+    }
+    toast.add({
+      severity: 'success',
+      summary: '成功',
+      detail: '檔案類型排序已更新',
+      life: 2000,
+    })
+  } catch (error) {
+    console.error('更新檔案類型排序失敗:', error)
+    setArchiveTypes(previous)
+    if (isUnauthorizedError(error)) return
+    toast.add({
+      severity: 'error',
+      summary: '錯誤',
+      detail: '檔案類型排序更新失敗',
+      life: 3000,
+    })
+  } finally {
+    archiveTypesReordering.value = false
+  }
+}
+
+const openCreateArchiveTypeDialog = () => {
+  editingArchiveType.value = null
+  const nextOrder =
+    archiveTypes.value.reduce((max, t) => Math.max(max, Number(t.sort_order) || 0), 0) + 1
+  archiveTypeForm.value = {
+    key: '',
+    name: '',
+    severity: 'secondary',
+    sort_order: String(nextOrder),
+  }
+  archiveTypeFormErrors.value = {}
+  showArchiveTypeFormDialog.value = true
+}
+
+const openEditArchiveTypeDialog = (item) => {
+  editingArchiveType.value = item
+  archiveTypeForm.value = {
+    key: item.key,
+    name: item.name,
+    severity: item.severity || 'secondary',
+    sort_order: String(item.sort_order ?? 0),
+  }
+  archiveTypeFormErrors.value = {}
+  showArchiveTypeFormDialog.value = true
+}
+
+const closeArchiveTypeFormDialog = () => {
+  showArchiveTypeFormDialog.value = false
+  editingArchiveType.value = null
+  archiveTypeFormErrors.value = {}
+}
+
+const saveArchiveType = async () => {
+  const errors = {}
+  const cleanName = (archiveTypeForm.value.name || '').trim()
+  const cleanKey = (archiveTypeForm.value.key || '').trim().toLowerCase()
+  if (!cleanName) errors.name = '請輸入類型名稱'
+  if (!editingArchiveType.value && cleanKey && !/^[a-z0-9][a-z0-9_-]{0,39}$/.test(cleanKey)) {
+    errors.key = '識別碼僅限小寫英文、數字、底線與連字號'
+  }
+  archiveTypeFormErrors.value = errors
+  if (Object.keys(errors).length > 0) return
+
+  archiveTypeSaveLoading.value = true
+  try {
+    const payload = {
+      name: cleanName,
+      severity: archiveTypeForm.value.severity || 'secondary',
+      sort_order: Number(archiveTypeForm.value.sort_order) || 0,
+    }
+    if (editingArchiveType.value) {
+      await updateArchiveType(editingArchiveType.value.key, payload)
+      toast.add({ severity: 'success', summary: '成功', detail: '檔案類型更新成功', life: 3000 })
+    } else {
+      if (cleanKey) payload.key = cleanKey
+      await createArchiveType(payload)
+      toast.add({ severity: 'success', summary: '成功', detail: '檔案類型新增成功', life: 3000 })
+    }
+    closeArchiveTypeFormDialog()
+    await loadArchiveTypes()
+  } catch (error) {
+    console.error('儲存檔案類型失敗:', error)
+    if (isUnauthorizedError(error)) return
+    const detail = error?.response?.data?.detail
+    toast.add({
+      severity: 'error',
+      summary: '錯誤',
+      detail:
+        typeof detail === 'string' && detail.includes('exists')
+          ? '類型名稱或識別碼已存在'
+          : '儲存檔案類型失敗',
+      life: 3000,
+    })
+  } finally {
+    archiveTypeSaveLoading.value = false
+  }
+}
+
+const confirmDeleteArchiveType = (item) => {
+  confirm.require({
+    message: `確定要刪除檔案類型「${item.name}」嗎？`,
+    header: '刪除確認',
+    icon: 'pi pi-exclamation-triangle',
+    rejectClass: 'p-button-secondary p-button-outlined',
+    acceptClass: 'p-button-danger',
+    rejectLabel: '取消',
+    acceptLabel: '刪除',
+    accept: async () => {
+      try {
+        await deleteArchiveType(item.key)
+        toast.add({ severity: 'success', summary: '成功', detail: '檔案類型刪除成功', life: 3000 })
+        await loadArchiveTypes()
+      } catch (error) {
+        console.error('刪除檔案類型失敗:', error)
+        if (isUnauthorizedError(error)) return
+        const detail = error?.response?.data?.detail || ''
+        toast.add({
+          severity: 'error',
+          summary: '無法刪除',
+          detail: detail.includes('still has archives')
+            ? '此類型底下仍有檔案，請先修改或移除相關檔案'
+            : '刪除檔案類型失敗',
+          life: 4000,
+        })
+      }
+    },
+  })
 }
 
 const openCategoryManager = async () => {
@@ -1165,7 +1495,7 @@ const confirmDeleteCategory = (category) => {
 const loadCourses = async () => {
   coursesLoading.value = true
   try {
-    const [response] = await Promise.all([getCourses(), loadCategories()])
+    const [response] = await Promise.all([getCourses(), loadCategories(), loadArchiveTypes()])
     courses.value = response.data
   } catch (error) {
     console.error('載入課程失敗:', error)
