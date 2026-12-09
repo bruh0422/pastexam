@@ -159,28 +159,18 @@
                   <InputText
                     id="filename-input"
                     v-model="form.filename"
-                    placeholder="輸入考試名稱"
+                    placeholder="輸入考試名稱（例如：112期中考、midterm1）"
                     class="w-full pr-8"
-                    :class="{
-                      'p-invalid': form.filename && !isFilenameValid,
-                    }"
-                    :maxlength="30"
+                    :maxlength="100"
                     @input="validateFilename"
                   />
                   <i
                     v-if="isFilenameValid && form.filename"
                     class="pi pi-check text-green-500 absolute right-3 top-1/2 -mt-2"
                   />
-                  <i
-                    v-else-if="form.filename"
-                    class="pi pi-times text-red-500 absolute right-3 top-1/2 -mt-2"
-                  />
                 </div>
-                <small v-if="form.filename && !isFilenameValid" class="p-error">
-                  名稱格式必須是小寫英文，如需加入數字需加在結尾（如：midterm1、final、quiz3）
-                </small>
-                <small v-else class="text-gray-500">
-                  請輸入小寫英文，如需加入數字需加在結尾（如：midterm1、final、quiz3）
+                <small class="text-gray-500">
+                  可輸入中文、英文或數字（例如：112期中考、midterm1、期末考）
                 </small>
               </div>
 
@@ -880,8 +870,7 @@ const canUpload = computed(() => {
 })
 
 function validateFilename() {
-  const regex = /^[a-z]+[0-9]*$/
-  isFilenameValid.value = regex.test(form.value.filename)
+  isFilenameValid.value = normalizeTextValue(form.value.filename).length > 0
 }
 
 function formatFileSize(bytes) {

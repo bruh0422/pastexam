@@ -334,9 +334,13 @@ describe('UploadArchiveDialog', () => {
     const wrapper = mountDialog()
     const vm = wrapper.vm
 
-    vm.form.filename = 'InvalidName'
+    vm.form.filename = '   '
     vm.validateFilename()
     expect(vm.isFilenameValid).toBe(false)
+
+    vm.form.filename = '112期中考'
+    vm.validateFilename()
+    expect(vm.isFilenameValid).toBe(true)
 
     vm.form.filename = 'validname1'
     vm.validateFilename()
@@ -605,11 +609,9 @@ describe('UploadArchiveDialog', () => {
       expect(vm.batchItems).toHaveLength(2)
 
       archiveServiceMock.uploadArchive.mockClear()
-      archiveServiceMock.uploadArchive
-        .mockResolvedValueOnce({})
-        .mockRejectedValueOnce({
-          response: { status: 400, data: { detail: 'File is not a valid PDF' } },
-        })
+      archiveServiceMock.uploadArchive.mockResolvedValueOnce({}).mockRejectedValueOnce({
+        response: { status: 400, data: { detail: 'File is not a valid PDF' } },
+      })
 
       await vm.handleBatchUpload()
       await flushPromises()
