@@ -53,6 +53,13 @@
             {{ language }}
           </div>
         </div>
+        <p
+          class="mt-4 text-center text-sm tracking-wide flex align-items-center justify-content-center gap-2"
+          :class="isDarkTheme ? 'text-gray-400' : 'text-gray-600'"
+        >
+          <i class="pi pi-sign-in text-xs" />
+          <span>點擊右上角登入後開始使用</span>
+        </p>
       </div>
     </div>
 
