@@ -1,24 +1,23 @@
 import { api } from './client'
 
-const apiBaseUrl = import.meta.env.VITE_API_BASE_URL
-
 export const authService = {
-  login() {
-    window.location.href = `${apiBaseUrl}/auth/oauth/login`
-  },
-
-  async localLogin(username, password) {
-    const formData = new FormData()
-    formData.append('username', username)
-    formData.append('password', password)
-
-    const response = await api.post('/auth/login', formData)
+  async googleLogin(idToken) {
+    const response = await api.post('/auth/google', { id_token: idToken })
     return response.data
   },
 
-  async exchangeOAuthCode(code) {
-    // The session cookie set during the OAuth login proves this browser started it
-    const response = await api.post('/auth/oauth/exchange', { code }, { withCredentials: true })
+  async firebaseLogin(idToken) {
+    const response = await api.post('/auth/firebase', { id_token: idToken })
+    return response.data
+  },
+
+  async login(username, password) {
+    const formData = new URLSearchParams()
+    formData.append('username', username)
+    formData.append('password', password)
+    const response = await api.post('/auth/login', formData, {
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    })
     return response.data
   },
 

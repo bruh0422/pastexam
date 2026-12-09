@@ -271,6 +271,7 @@ const archiveTypeLabel = computed(() => {
     midterm: '期中考',
     final: '期末考',
     quiz: '小考',
+    material: '教材',
     other: '其他',
   }
   return map[archiveTypeKey] || (props.archiveType || '').trim()

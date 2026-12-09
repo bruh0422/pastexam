@@ -118,11 +118,22 @@
       <div class="main-content flex-1 h-full overflow-auto">
         <div class="card h-full flex flex-col">
           <div v-if="selectedSubject" class="p-3 subject-header">
-            <div class="flex align-items-center gap-2">
-              <Tag severity="secondary" class="text-sm">
-                {{ getCategoryTag(getCategoryName(getCurrentCategory)) }}
-              </Tag>
-              <span class="text-xl font-medium">{{ selectedSubject }}</span>
+            <div class="flex flex-wrap align-items-center justify-content-between gap-2">
+              <div class="flex align-items-center gap-2">
+                <Tag severity="secondary" class="text-sm">
+                  {{ getCategoryTag(getCategoryName(getCurrentCategory)) }}
+                </Tag>
+                <span class="text-xl font-medium">{{ selectedSubject }}</span>
+              </div>
+              <Button
+                v-if="selectedCourse"
+                :label="`課程留言板 (${courseMessageCount})`"
+                icon="pi pi-comments"
+                severity="secondary"
+                size="small"
+                outlined
+                @click="scrollToMessageBoard"
+              />
             </div>
           </div>
           <Toolbar v-if="selectedSubject" class="m-3">
@@ -194,7 +205,19 @@
                           </Tag>
                         </template>
                       </Column>
-                      <Column header="考試名稱" field="name" style="width: 15%"></Column>
+                      <Column header="考試名稱" field="name" style="width: 15%">
+                        <template #body="{ data }">
+                          <div class="flex align-items-center gap-2">
+                            <span>{{ data.name }}</span>
+                            <Tag
+                              v-if="data.fileExt && data.fileExt !== 'pdf'"
+                              :value="data.fileExt.toUpperCase()"
+                              severity="contrast"
+                              class="text-xs"
+                            />
+                          </div>
+                        </template>
+                      </Column>
                       <Column header="解答" style="width: 10%">
                         <template #body="{ data }">
                           <Tag :severity="data.hasAnswers ? 'info' : 'secondary'">
@@ -216,6 +239,12 @@
                               size="small"
                               severity="secondary"
                               label="預覽"
+                              :disabled="Boolean(data.fileExt && data.fileExt !== 'pdf')"
+                              :title="
+                                data.fileExt && data.fileExt !== 'pdf'
+                                  ? '此格式不支援線上預覽，請直接下載'
+                                  : ''
+                              "
                             />
                             <Button
                               icon="pi pi-download"
@@ -248,6 +277,16 @@
                   </AccordionContent>
                 </AccordionPanel>
               </Accordion>
+
+              <div v-if="selectedCourse" class="max-w-[calc(100%-2rem)] mx-auto mt-5 mb-6">
+                <CourseMessageBoard
+                  ref="courseMessageBoardRef"
+                  :courseId="selectedCourse"
+                  :courseName="selectedSubject || ''"
+                  :isAdmin="isAdmin"
+                  @count-change="(count) => (courseMessageCount = count)"
+                />
+              </div>
             </div>
             <div
               v-else
@@ -353,11 +392,12 @@
                     { name: '期中考', value: 'midterm' },
                     { name: '期末考', value: 'final' },
                     { name: '小考', value: 'quiz' },
+                    { name: '教材', value: 'material' },
                     { name: '其他', value: 'other' },
                   ]"
                   optionLabel="name"
                   optionValue="value"
-                  placeholder="選擇考試類型"
+                  placeholder="選擇考試或資料類型"
                   class="w-full"
                 />
               </div>
@@ -441,12 +481,14 @@ defineOptions({
 })
 
 import { ref, computed, onMounted, watch, inject, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import CourseMessageBoard from '../components/CourseMessageBoard.vue'
 import { courseService, archiveService } from '../api'
 import { useMountOnce } from '../utils/useMountOnce'
 import { getCurrentUser, isAuthenticated } from '../utils/auth'
 import { useTheme } from '../utils/useTheme'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
+import { useCourseCategories } from '../utils/useCourseCategories'
 import {
   STORAGE_KEYS,
   getLocalJson,
@@ -544,34 +586,22 @@ const uploadFormProfessors = ref([])
 const expandedPanels = ref([])
 const expandedMenuItems = ref({})
 const shouldResetPanels = ref(true)
+const courseMessageBoardRef = ref(null)
+const courseMessageCount = ref(0)
 
-const CATEGORIES = {
-  freshman: { name: '大一課程', icon: 'pi pi-fw pi-book', tag: '大一' },
-  sophomore: { name: '大二課程', icon: 'pi pi-fw pi-book', tag: '大二' },
-  junior: { name: '大三課程', icon: 'pi pi-fw pi-book', tag: '大三' },
-  senior: { name: '大四課程', icon: 'pi pi-fw pi-book', tag: '大四' },
-  graduate: {
-    name: '研究所課程',
-    icon: 'pi pi-fw pi-graduation-cap',
-    tag: '研究所',
-  },
-  interdisciplinary: {
-    name: '跨領域課程',
-    icon: 'pi pi-fw pi-globe',
-    tag: '跨領域',
-  },
-  general: { name: '通識課程', icon: 'pi pi-fw pi-lightbulb', tag: '通識' },
+const scrollToMessageBoard = () => {
+  courseMessageBoardRef.value?.scrollIntoView?.()
 }
 
-const coursesList = ref({
-  freshman: [],
-  sophomore: [],
-  junior: [],
-  senior: [],
-  graduate: [],
-  interdisciplinary: [],
-  general: [],
-})
+const {
+  categories: dynamicCategories,
+  categoryOptions,
+  fetchCategories,
+  getCategoryName,
+  getCategoryTag,
+} = useCourseCategories()
+
+const coursesList = ref({})
 
 const archiveTypeConfig = {
   midterm: {
@@ -585,6 +615,10 @@ const archiveTypeConfig = {
   quiz: {
     name: '小考',
     severity: 'secondary',
+  },
+  material: {
+    name: '教材',
+    severity: 'info',
   },
   other: {
     name: '其他',
@@ -673,17 +707,40 @@ watch(
 const menuItems = computed(() => {
   if (!coursesList.value) return []
 
-  return Object.entries(CATEGORIES).map(([key, category]) => ({
-    key: key,
-    label: category.name,
-    icon: category.icon,
-    items: (coursesList.value[key] || [])
-      .map((course) => ({
-        label: course.name,
-        command: () => filterBySubject({ label: course.name, id: course.id }),
-      }))
-      .sort((a, b) => a.label.localeCompare(b.label)),
-  }))
+  const seen = new Set()
+  const result = []
+
+  for (const category of dynamicCategories.value) {
+    seen.add(category.key)
+    result.push({
+      key: category.key,
+      label: category.name,
+      icon: category.icon || 'pi pi-fw pi-book',
+      items: (coursesList.value[category.key] || [])
+        .map((course) => ({
+          label: course.name,
+          command: () => filterBySubject({ label: course.name, id: course.id }),
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    })
+  }
+
+  for (const [key, list] of Object.entries(coursesList.value)) {
+    if (seen.has(key) || !Array.isArray(list) || list.length === 0) continue
+    result.push({
+      key,
+      label: getCategoryName(key),
+      icon: 'pi pi-fw pi-book',
+      items: list
+        .map((course) => ({
+          label: course.name,
+          command: () => filterBySubject({ label: course.name, id: course.id }),
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    })
+  }
+
+  return result
 })
 
 const filteredCategories = computed(() => {
@@ -723,7 +780,8 @@ const filteredCategories = computed(() => {
 })
 
 function getCategoryKey(categoryLabel) {
-  return Object.keys(CATEGORIES).find((key) => CATEGORIES[key].name === categoryLabel) || ''
+  const match = dynamicCategories.value.find((cat) => cat.name === categoryLabel)
+  return match?.key || categoryLabel
 }
 
 function getCategoryKeyForCourse(courseId) {
@@ -764,11 +822,12 @@ const groupedArchives = computed(() => {
         midterm: 1,
         final: 2,
         quiz: 3,
-        other: 4,
+        material: 4,
+        other: 5,
       }
 
-      const aPriority = typePriority[a.type] || 4
-      const bPriority = typePriority[b.type] || 4
+      const aPriority = typePriority[a.type] || 5
+      const bPriority = typePriority[b.type] || 5
 
       if (aPriority !== bPriority) {
         return aPriority - bPriority
@@ -873,6 +932,7 @@ async function fetchArchives() {
       type: archive.archive_type,
       professor: archive.professor,
       hasAnswers: archive.has_answers,
+      fileExt: archive.file_ext || 'pdf',
       subject: selectedSubject.value,
       isMine: archive.is_mine,
       downloadCount: archive.download_count,
@@ -998,7 +1058,8 @@ async function downloadArchiveFile(archive, source) {
   const link = document.createElement('a')
   link.href = url
 
-  const fileName = `${archive.year}_${courseName}_${archive.professor}_${archive.name}.pdf`
+  const ext = archive.fileExt || 'pdf'
+  const fileName = `${archive.year}_${courseName}_${archive.professor}_${archive.name}.${ext}`
   link.download = fileName
   link.style.display = 'none'
 
@@ -1114,16 +1175,7 @@ function closePreview() {
   previewError.value = false
 }
 
-function getCategoryName(code) {
-  return CATEGORIES[code]?.name || code
-}
-
 const availableEditProfessors = ref([])
-
-const categoryOptions = Object.entries(CATEGORIES).map(([value, category]) => ({
-  name: category.name,
-  value: value,
-}))
 
 watch(
   () => groupedArchives.value,
@@ -1349,7 +1401,7 @@ const handleEdit = async () => {
 
     // If transfer was performed, refresh the course list to show the new course
     if (transferred) {
-      await fetchCourses()
+      await Promise.all([fetchCategories(), fetchCourses()])
     }
 
     closeEditDialog()
@@ -1382,7 +1434,7 @@ onMounted(async () => {
   const user = getCurrentUser()
   isAdmin.value = user?.is_admin || false
   checkAuthentication()
-  await fetchCourses()
+  await Promise.all([fetchCategories(), fetchCourses()])
 
   const subjectData = getLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT)
   if (subjectData) {
@@ -1419,16 +1471,11 @@ async function handleUploadSuccess() {
     courseName: selectedSubject.value,
   })
 
-  await fetchCourses()
+  await Promise.all([fetchCategories(), fetchCourses()])
   shouldResetPanels.value = true
   if (selectedCourse.value) {
     await fetchArchives()
   }
-}
-
-function getCategoryTag(categoryLabel) {
-  const category = Object.values(CATEGORIES).find((cat) => cat.name === categoryLabel)
-  return category?.tag || categoryLabel
 }
 
 function formatDownloadCount(count) {

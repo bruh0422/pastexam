@@ -3,9 +3,12 @@ import { nextTick } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import Navbar from '@/components/Navbar.vue'
 
-const localLoginMock = vi.hoisted(() => vi.fn())
+const googleLoginMock = vi.hoisted(() => vi.fn())
+const loginMock = vi.hoisted(() => vi.fn())
+const isFirebaseConfiguredMock = vi.hoisted(() => vi.fn(() => true))
+const signInWithGoogleMock = vi.hoisted(() => vi.fn())
+const signOutFirebaseMock = vi.hoisted(() => vi.fn())
 const logoutMock = vi.hoisted(() => vi.fn())
-const loginRedirectMock = vi.hoisted(() => vi.fn())
 const trackEventMock = vi.hoisted(() => vi.fn())
 const setTokenMock = vi.hoisted(() => vi.fn())
 const getCurrentUserMock = vi.hoisted(() => vi.fn())
@@ -35,13 +38,19 @@ let consoleErrorSpy
 
 vi.mock('@/api', () => ({
   authService: {
-    localLogin: localLoginMock,
+    googleLogin: googleLoginMock,
+    login: loginMock,
     logout: logoutMock,
-    login: loginRedirectMock,
   },
   courseService: {
     listCourses: courseServiceListMock,
   },
+}))
+
+vi.mock('@/utils/firebase', () => ({
+  isFirebaseConfigured: isFirebaseConfiguredMock,
+  signInWithGoogle: signInWithGoogleMock,
+  signOutFirebase: signOutFirebaseMock,
 }))
 
 vi.mock('@/utils/auth.js', () => ({
@@ -124,9 +133,13 @@ describe('Navbar methods', () => {
   beforeEach(() => {
     consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     trackEventMock.mockReset()
-    localLoginMock.mockReset()
+    googleLoginMock.mockReset()
+    loginMock.mockReset()
+    isFirebaseConfiguredMock.mockReset()
+    isFirebaseConfiguredMock.mockReturnValue(true)
+    signInWithGoogleMock.mockReset()
+    signOutFirebaseMock.mockReset()
     logoutMock.mockReset()
-    loginRedirectMock.mockReset()
     toastAddMock.mockReset()
     notificationStoreMock.state.modalVisible = false
     notificationStoreMock.state.centerVisible = false
@@ -165,73 +178,94 @@ describe('Navbar methods', () => {
     expect(ctx.toggleTheme).toHaveBeenCalled()
   })
 
-  it('handles local login success and failure', async () => {
+  it('handles Firebase Google login success and cancellation', async () => {
     const routerPush = vi.fn()
     const ctx = {
-      username: 'user',
-      password: 'pass',
       toast: { add: toastAddMock },
       router: { push: routerPush },
-      loginVisible: true,
       loading: false,
+      googleLoading: false,
       checkAuthentication: vi.fn(),
+      closeLoginDialog: vi.fn(),
     }
 
-    localLoginMock.mockResolvedValue({ access_token: 'token123' })
-    await Navbar.methods.handleLocalLogin.call(ctx)
-    expect(localLoginMock).toHaveBeenCalledWith('user', 'pass')
+    signInWithGoogleMock.mockResolvedValueOnce('firebase-id-token')
+    googleLoginMock.mockResolvedValueOnce({ access_token: 'token123' })
+    await Navbar.methods.handleGoogleLogin.call(ctx)
+    expect(signInWithGoogleMock).toHaveBeenCalled()
+    expect(googleLoginMock).toHaveBeenCalledWith('firebase-id-token')
     expect(setTokenMock).toHaveBeenCalledWith('token123')
+    expect(ctx.closeLoginDialog).toHaveBeenCalled()
     expect(routerPush).toHaveBeenCalledWith('/archive')
-    expect(trackEventMock).toHaveBeenCalledWith('login-local', { success: true })
+    expect(trackEventMock).toHaveBeenCalledWith('login', {
+      type: 'firebase-google',
+      success: true,
+    })
 
-    ctx.username = ''
-    ctx.password = ''
-    await Navbar.methods.handleLocalLogin.call(ctx)
-    expect(toastAddMock).toHaveBeenCalledWith(
-      expect.objectContaining({ severity: 'error', summary: '錯誤' })
-    )
+    toastAddMock.mockClear()
+    signInWithGoogleMock.mockRejectedValueOnce({ code: 'auth/popup-closed-by-user' })
+    await Navbar.methods.handleGoogleLogin.call(ctx)
+    expect(toastAddMock).not.toHaveBeenCalled()
   })
 
-  it('handles local login rejection with error toast', async () => {
+  it('handles Firebase Google login rejection with error toast', async () => {
     const routerPush = vi.fn()
     const ctx = {
-      username: 'user',
-      password: 'pass',
       toast: { add: toastAddMock },
       router: { push: routerPush },
-      loginVisible: true,
       loading: false,
+      googleLoading: false,
       checkAuthentication: vi.fn(),
+      closeLoginDialog: vi.fn(),
     }
 
     toastAddMock.mockClear()
-    localLoginMock.mockRejectedValueOnce(new Error('fail'))
+    signInWithGoogleMock.mockResolvedValueOnce('firebase-id-token')
+    googleLoginMock.mockRejectedValueOnce({
+      response: { data: { detail: 'Account is suspended' } },
+    })
 
+    await Navbar.methods.handleGoogleLogin.call(ctx)
+
+    expect(trackEventMock).toHaveBeenCalledWith('login', {
+      type: 'firebase-google',
+      success: false,
+    })
+    expect(toastAddMock).toHaveBeenCalledWith(
+      expect.objectContaining({ summary: '登入失敗', detail: 'Account is suspended' })
+    )
+    expect(ctx.googleLoading).toBe(false)
+  })
+
+  it('handles local username/password login success and failure', async () => {
+    const routerPush = vi.fn()
+    const ctx = {
+      toast: { add: toastAddMock },
+      router: { push: routerPush },
+      loading: false,
+      googleLoading: false,
+      loginForm: { username: ' admin ', password: 'secret' },
+      checkAuthentication: vi.fn(),
+      closeLoginDialog: vi.fn(),
+    }
+
+    loginMock.mockResolvedValueOnce({ access_token: 'local-token' })
     await Navbar.methods.handleLocalLogin.call(ctx)
+    expect(loginMock).toHaveBeenCalledWith('admin', 'secret')
+    expect(setTokenMock).toHaveBeenCalledWith('local-token')
+    expect(ctx.closeLoginDialog).toHaveBeenCalled()
+    expect(routerPush).toHaveBeenCalledWith('/archive')
+    expect(trackEventMock).toHaveBeenCalledWith('login-local', { success: true })
+    expect(ctx.loading).toBe(false)
 
+    toastAddMock.mockClear()
+    loginMock.mockRejectedValueOnce({ response: { status: 401 }, isInvalidCredentials: true })
+    await Navbar.methods.handleLocalLogin.call(ctx)
     expect(trackEventMock).toHaveBeenCalledWith('login-local', { success: false })
     expect(toastAddMock).toHaveBeenCalledWith(
       expect.objectContaining({ summary: '登入失敗', detail: '帳號或密碼錯誤' })
     )
     expect(ctx.loading).toBe(false)
-
-    toastAddMock.mockClear()
-    localLoginMock.mockRejectedValueOnce({ response: { status: 429 } })
-    await Navbar.methods.handleLocalLogin.call(ctx)
-    expect(toastAddMock).toHaveBeenCalledWith(
-      expect.objectContaining({ summary: '登入失敗', detail: '登入失敗次數過多，請稍後再試' })
-    )
-  })
-
-  it('opens login dialog and tracks dialog event', () => {
-    const ctx = {
-      loginVisible: false,
-    }
-
-    Navbar.methods.openLoginDialog.call(ctx)
-
-    expect(ctx.loginVisible).toBe(true)
-    expect(trackEventMock).toHaveBeenCalledWith('login', { type: 'dialog-open' })
   })
 
   it('handles logout flow and cleans storage', async () => {
@@ -431,15 +465,6 @@ describe('Navbar methods', () => {
     })
 
     expect(routerPush).not.toHaveBeenCalled()
-  })
-
-  it('handles OAuth login shortcut', () => {
-    const ctx = {
-      loginVisible: true,
-    }
-    Navbar.methods.handleOAuthLogin.call(ctx)
-    expect(loginRedirectMock).toHaveBeenCalled()
-    expect(ctx.loginVisible).toBe(false)
   })
 
   it('opens AI exam dialog and handles loading outcomes', async () => {
@@ -742,7 +767,6 @@ describe('Navbar methods', () => {
         },
         NotificationModal: false,
         NotificationCenterModal: false,
-        GenerateAIExamModal: false,
         Select: { name: 'SelectStub', template: '<select><slot /></select>' },
         InputText: { name: 'InputTextStub', template: '<input />' },
         Textarea: { name: 'TextareaStub', template: '<textarea></textarea>' },
@@ -772,7 +796,27 @@ describe('Navbar methods', () => {
     expect(unauthWrapper.find('[data-icon="pi pi-sign-out"]').exists()).toBe(false)
     expect(unauthWrapper.findComponent({ name: 'NotificationCenterModal' }).exists()).toBe(false)
 
+    // Opening login dialog renders Google login button when Firebase is configured
+    unauthWrapper.vm.openLoginDialog()
+    await nextTick()
+    expect(unauthWrapper.find('[data-icon="pi pi-google"]').exists()).toBe(true)
+    expect(unauthWrapper.find('.divider').exists()).toBe(true)
+
+    // Hiding Google login button when Firebase is not configured
+    isFirebaseConfiguredMock.mockReturnValue(false)
     unauthWrapper.unmount()
+
+    const noFirebaseWrapper = shallowMount(Navbar, {
+      global: globalConfig,
+      data() {
+        return { ...baseData, loginVisible: true }
+      },
+    })
+    await nextTick()
+    expect(noFirebaseWrapper.find('[data-icon="pi pi-google"]').exists()).toBe(false)
+    expect(noFirebaseWrapper.find('.divider').exists()).toBe(false)
+    noFirebaseWrapper.unmount()
+    isFirebaseConfiguredMock.mockReturnValue(true)
 
     notificationStoreMock.latestUnseenNotification = { value: { id: 1 } }
     notificationStoreMock.state.modalVisible = true

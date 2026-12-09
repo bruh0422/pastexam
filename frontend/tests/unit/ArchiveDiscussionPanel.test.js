@@ -1,19 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 
-const sockets = vi.hoisted(() => [])
+const listMessagesMock = vi.hoisted(() => vi.fn())
+const sendMessageMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api', () => ({
   discussionService: {
-    openArchiveDiscussionWebSocket: vi.fn(() => {
-      const ws = {
-        readyState: 1,
-        send: vi.fn(),
-        close: vi.fn(),
-      }
-      sockets.push(ws)
-      return ws
-    }),
+    listArchiveMessages: listMessagesMock,
+    sendArchiveMessage: sendMessageMock,
     deleteArchiveMessage: vi.fn(),
   },
   userService: {
@@ -34,9 +28,9 @@ vi.mock('@/utils/analytics', () => ({
 import ArchiveDiscussionPanel from '@/components/ArchiveDiscussionPanel.vue'
 
 const ButtonStub = {
-  props: ['label'],
+  props: ['label', 'disabled'],
   emits: ['click'],
-  template: '<button @click="$emit(\'click\')">{{ label }}<slot /></button>',
+  template: '<button :disabled="disabled" @click="$emit(\'click\')">{{ label }}<slot /></button>',
 }
 
 const TextareaStub = {
@@ -62,13 +56,6 @@ const mountPanel = () =>
     },
   })
 
-const lastSocket = () => sockets[sockets.length - 1]
-
-const receive = async (ws, data) => {
-  await ws.onmessage({ data: JSON.stringify(data) })
-  await flushPromises()
-}
-
 const message = (id, userId = 2, content = `msg ${id}`) => ({
   id,
   archive_id: 2,
@@ -80,43 +67,46 @@ const message = (id, userId = 2, content = `msg ${id}`) => ({
 
 describe('ArchiveDiscussionPanel', () => {
   beforeEach(() => {
-    sockets.length = 0
+    listMessagesMock.mockReset()
+    sendMessageMock.mockReset()
     vi.useRealTimers()
   })
 
-  it('shows a reconnect prompt instead of the empty state when history never arrives', async () => {
+  it('shows a reconnect prompt instead of the empty state when initial load fails', async () => {
+    listMessagesMock.mockRejectedValueOnce(new Error('network'))
     const wrapper = mountPanel()
-    await flushPromises()
-    const ws = lastSocket()
-
-    ws.onclose({ code: 4401 })
     await flushPromises()
 
     expect(wrapper.text()).toContain('無法連線到討論區')
     expect(wrapper.text()).not.toContain('還沒有人發起討論')
 
+    listMessagesMock.mockResolvedValueOnce({ data: [] })
     await wrapper
       .findAll('button')
       .find((b) => b.text().includes('重新連線'))
       .trigger('click')
-    expect(sockets.length).toBe(2)
+    await flushPromises()
+
+    expect(listMessagesMock).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('還沒有人發起討論')
   })
 
   it('shows the empty state once history is loaded', async () => {
+    listMessagesMock.mockResolvedValueOnce({ data: [] })
     const wrapper = mountPanel()
     await flushPromises()
-
-    await receive(lastSocket(), { type: 'history', messages: [] })
 
     expect(wrapper.text()).toContain('還沒有人發起討論')
   })
 
-  it('restores the draft when the server rejects the message', async () => {
+  it('restores the draft when sending fails', async () => {
+    listMessagesMock.mockResolvedValueOnce({ data: [] })
+    sendMessageMock.mockRejectedValueOnce({
+      response: { data: { detail: 'too fast' } },
+    })
+
     const wrapper = mountPanel()
     await flushPromises()
-    const ws = lastSocket()
-    ws.onopen()
-    await receive(ws, { type: 'history', messages: [] })
 
     const textarea = wrapper.find('textarea')
     await textarea.setValue('my long answer')
@@ -124,22 +114,26 @@ describe('ArchiveDiscussionPanel', () => {
       .findAll('button')
       .find((b) => b.text().includes('送出'))
       .trigger('click')
-    expect(ws.send).toHaveBeenCalledTimes(1)
-    expect(textarea.element.value).toBe('')
+    await flushPromises()
 
-    await receive(ws, { type: 'error', code: 'rate_limited', detail: 'too fast' })
-
+    expect(sendMessageMock).toHaveBeenCalledWith(1, 2, 'my long answer')
     expect(textarea.element.value).toBe('my long answer')
   })
 
-  it('ignores duplicate messages and keeps them ordered by id', async () => {
+  it('deduplicates and orders messages by id', async () => {
+    listMessagesMock.mockResolvedValueOnce({ data: [message(3), message(1), message(3)] })
+    sendMessageMock.mockResolvedValueOnce({ data: message(2, 1, 'msg 2') })
+
     const wrapper = mountPanel()
     await flushPromises()
-    const ws = lastSocket()
-    await receive(ws, { type: 'history', messages: [message(1), message(3)] })
 
-    await receive(ws, { type: 'message', message: message(3) })
-    await receive(ws, { type: 'message', message: message(2) })
+    const textarea = wrapper.find('textarea')
+    await textarea.setValue('msg 2')
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('送出'))
+      .trigger('click')
+    await flushPromises()
 
     const texts = wrapper.text()
     expect(texts.match(/msg 3/g)).toHaveLength(1)

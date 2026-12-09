@@ -41,6 +41,13 @@ const createCourseMock = vi.hoisted(() => vi.fn())
 const updateCourseMock = vi.hoisted(() => vi.fn())
 const deleteCourseMock = vi.hoisted(() => vi.fn())
 
+const getCategoriesMock = vi.hoisted(() => vi.fn())
+const createCategoryMock = vi.hoisted(() => vi.fn())
+const updateCategoryMock = vi.hoisted(() => vi.fn())
+const deleteCategoryMock = vi.hoisted(() => vi.fn())
+const reorderCategoriesMock = vi.hoisted(() => vi.fn())
+const listCategoriesMock = vi.hoisted(() => vi.fn())
+
 const getUsersMock = vi.hoisted(() => vi.fn())
 const createUserMock = vi.hoisted(() => vi.fn())
 const updateUserMock = vi.hoisted(() => vi.fn())
@@ -99,6 +106,14 @@ vi.mock('@/api', () => ({
   createCourse: createCourseMock,
   updateCourse: updateCourseMock,
   deleteCourse: deleteCourseMock,
+  getCategories: getCategoriesMock,
+  createCategory: createCategoryMock,
+  updateCategory: updateCategoryMock,
+  deleteCategory: deleteCategoryMock,
+  reorderCategories: reorderCategoriesMock,
+  courseService: {
+    listCategories: listCategoriesMock,
+  },
   getUsers: getUsersMock,
   createUser: createUserMock,
   updateUser: updateUserMock,
@@ -127,6 +142,35 @@ describe('AdminView', () => {
     createCourseMock.mockResolvedValue()
     updateCourseMock.mockResolvedValue()
     deleteCourseMock.mockResolvedValue()
+
+    const defaultCategories = [
+      {
+        key: 'freshman',
+        name: '大一上',
+        tag: '大一上',
+        icon: 'pi pi-book',
+        severity: 'info',
+        sort_order: 1,
+        course_count: 1,
+      },
+      {
+        key: 'graduate',
+        name: '碩班',
+        tag: '碩班',
+        icon: 'pi pi-graduation-cap',
+        severity: 'contrast',
+        sort_order: 9,
+        course_count: 0,
+      },
+    ]
+    getCategoriesMock.mockResolvedValue({ data: defaultCategories })
+    listCategoriesMock.mockResolvedValue({ data: defaultCategories })
+    createCategoryMock.mockResolvedValue({ data: { key: 'elective', name: '選修' } })
+    updateCategoryMock.mockResolvedValue({ data: { key: 'freshman', name: '大一必修' } })
+    deleteCategoryMock.mockResolvedValue({ data: { status: 'deleted' } })
+    reorderCategoriesMock.mockResolvedValue({
+      data: [defaultCategories[1], defaultCategories[0]],
+    })
 
     getUsersMock.mockResolvedValue({
       data: { items: sampleUsers, total: sampleUsers.length, page: 1, page_size: 10 },
@@ -291,7 +335,7 @@ describe('AdminView', () => {
     expect(notificationRemoveMock).toHaveBeenCalledWith(sampleNotifications[0].id)
     expect(notificationGetAllMock).toHaveBeenCalled()
 
-    expect(wrapper.vm.getCategoryName('freshman')).toBe('大一課程')
+    expect(wrapper.vm.getCategoryName('freshman')).toBe('大一上')
     expect(wrapper.vm.getCategorySeverity('graduate')).toBe('contrast')
     expect(wrapper.vm.getNotificationSeverity('danger')).toBe('danger')
     expect(wrapper.vm.getNotificationSeverityLabel('info')).toBe('一般')
@@ -568,6 +612,72 @@ describe('AdminView', () => {
     expect(wrapper.vm.showCourseDialog).toBe(false)
     expect(wrapper.vm.showUserDialog).toBe(false)
     expect(wrapper.vm.showNotificationDialog).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('manages course categories from admin dialog', async () => {
+    const wrapper = createWrapper()
+    await flushPromises()
+
+    await wrapper.vm.openCategoryManager()
+    expect(getCategoriesMock).toHaveBeenCalled()
+    expect(wrapper.vm.showCategoryManagerDialog).toBe(true)
+
+    wrapper.vm.openCreateCategoryDialog()
+    wrapper.vm.categoryForm = {
+      key: 'slides',
+      name: '講義與簡報',
+      tag: '講義',
+      icon: 'pi pi-file',
+      severity: 'info',
+      sort_order: 8,
+    }
+    await wrapper.vm.saveCategory()
+    expect(createCategoryMock).toHaveBeenCalledWith({
+      key: 'slides',
+      name: '講義與簡報',
+      tag: '講義',
+      severity: 'info',
+      sort_order: 8,
+    })
+
+    wrapper.vm.openEditCategoryDialog({
+      key: 'freshman',
+      name: '大一課程',
+      tag: '大一',
+      severity: 'info',
+      sort_order: 1,
+    })
+    wrapper.vm.categoryForm.name = '大一必修'
+    await wrapper.vm.saveCategory()
+    expect(updateCategoryMock).toHaveBeenCalledWith('freshman', {
+      name: '大一必修',
+      tag: '大一',
+      severity: 'info',
+      sort_order: 1,
+    })
+
+    await wrapper.vm.confirmDeleteCategory({ key: 'slides', name: '講義與簡報' })
+    expect(deleteCategoryMock).toHaveBeenCalledWith('slides')
+
+    await wrapper.vm.onCategoryRowReorder({
+      value: [
+        { key: 'graduate', name: '研究所課程', tag: '研究所', severity: 'contrast', sort_order: 5 },
+        { key: 'freshman', name: '大一課程', tag: '大一', severity: 'info', sort_order: 1 },
+      ],
+    })
+    expect(reorderCategoriesMock).toHaveBeenCalledWith(['graduate', 'freshman'])
+    expect(wrapper.vm.categories[0].key).toBe('graduate')
+
+    reorderCategoriesMock.mockRejectedValueOnce(new Error('reorder error'))
+    await wrapper.vm.onCategoryRowReorder({
+      value: [
+        { key: 'freshman', name: '大一課程', tag: '大一', severity: 'info', sort_order: 1 },
+        { key: 'graduate', name: '研究所課程', tag: '研究所', severity: 'contrast', sort_order: 5 },
+      ],
+    })
+    expect(wrapper.vm.categories[0].key).toBe('graduate')
 
     wrapper.unmount()
   })

@@ -1,0 +1,39 @@
+name = "cse-pastexam"
+account_id = "d814737af66696190bf33776001ede1b"
+main = "worker/src/index.ts"
+compatibility_date = "2025-03-01"
+
+routes = [
+  { pattern = "cse-pastexam.nsysu.club", custom_domain = true }
+]
+
+# Static Assets: serve built Vue frontend from the same Worker (zero CORS)
+assets = { directory = "frontend/dist", binding = "ASSETS", not_found_handling = "single-page-application", run_worker_first = ["/api/*", "/r2/*"] }
+
+# Cloudflare D1 (SQLite)
+[[d1_databases]]
+binding = "DB"
+database_name = "cse-pastexam"
+database_id = "209d96dd-e333-4038-80c6-86807b856ecd"
+migrations_dir = "worker/migrations"
+
+# Cloudflare R2 (archives storage)
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "cse-pastexam"
+
+# Public configuration variables
+[vars]
+FIREBASE_PROJECT_ID = "nsysu-cse-pastexam"
+# Optional comma-separated list of allowed email domains (e.g. "g-mail.nsysu.edu.tw,cse.nsysu.edu.tw").
+# Leave empty to allow any verified Google account.
+ALLOWED_EMAIL_DOMAINS = ""
+GEMINI_MODEL = "gemini-2.5-flash"
+ACCESS_TOKEN_EXPIRE_MINUTES = "10080"
+DEFAULT_ADMIN_NAME = "bruh0422"
+DEFAULT_ADMIN_EMAIL = "me.bruh0422@gmail.com"
+
+# Secrets (DO NOT put secrets in wrangler.toml — set them via Cloudflare Dashboard or `wrangler secret put`):
+#   wrangler secret put SECRET_KEY
+#   wrangler secret put DEFAULT_ADMIN_PASSWORD
+# For local development, copy `worker/.dev.vars.example` to `.dev.vars` (at repo root).

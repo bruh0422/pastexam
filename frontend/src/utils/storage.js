@@ -6,6 +6,7 @@ export const STORAGE_KEYS = {
     SELECTED_SUBJECT: 'selected-subject',
     ADMIN_CURRENT_TAB: 'admin-current-tab',
     AI_EXAM_CURRENT_TASK: 'ai-exam-current-task',
+    AI_EXAM_MODEL: 'ai-exam-model',
     AUTH_TOKEN: 'auth-token',
     DISCUSSION_DESKTOP_DEFAULT_OPEN: 'discussion-desktop-default-open',
   },

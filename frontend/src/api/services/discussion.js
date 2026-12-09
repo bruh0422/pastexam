@@ -1,5 +1,4 @@
-import { api, bindUnauthorizedWebSocket, buildWebSocketUrl } from './client'
-import { STORAGE_KEYS, getSessionItem, getLocalItem } from '../../utils/storage'
+import { api } from './client'
 
 export const discussionService = {
   listArchiveMessages(courseId, archiveId, { limit = 50, beforeId } = {}) {
@@ -11,19 +10,13 @@ export const discussionService = {
     })
   },
 
-  deleteArchiveMessage(courseId, archiveId, messageId) {
-    return api.delete(`/courses/${courseId}/archives/${archiveId}/discussion/${messageId}`)
+  sendArchiveMessage(courseId, archiveId, content) {
+    return api.post(`/courses/${courseId}/archives/${archiveId}/discussion/messages`, {
+      content,
+    })
   },
 
-  openArchiveDiscussionWebSocket(courseId, archiveId, { token } = {}) {
-    const authToken =
-      token ??
-      getSessionItem(STORAGE_KEYS.session.AUTH_TOKEN) ??
-      getLocalItem(STORAGE_KEYS.local.AUTH_TOKEN)
-    const url = buildWebSocketUrl(`/courses/${courseId}/archives/${archiveId}/discussion/ws`, {
-      queryParams: authToken ? { token: authToken } : {},
-    })
-    if (!url) return null
-    return bindUnauthorizedWebSocket(new WebSocket(url))
+  deleteArchiveMessage(courseId, archiveId, messageId) {
+    return api.delete(`/courses/${courseId}/archives/${archiveId}/discussion/${messageId}`)
   },
 }

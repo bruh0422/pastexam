@@ -31,15 +31,7 @@
                 <label>課程類別</label>
                 <Select
                   v-model="form.category"
-                  :options="[
-                    { name: '大一課程', value: 'freshman' },
-                    { name: '大二課程', value: 'sophomore' },
-                    { name: '大三課程', value: 'junior' },
-                    { name: '大四課程', value: 'senior' },
-                    { name: '研究所課程', value: 'graduate' },
-                    { name: '跨領域課程', value: 'interdisciplinary' },
-                    { name: '通識課程', value: 'general' },
-                  ]"
+                  :options="categoryOptions"
                   optionLabel="name"
                   optionValue="value"
                   placeholder="選擇課程類別"
@@ -132,11 +124,12 @@
                     { name: '期中考', value: 'midterm' },
                     { name: '期末考', value: 'final' },
                     { name: '小考', value: 'quiz' },
+                    { name: '教材', value: 'material' },
                     { name: '其他', value: 'other' },
                   ]"
                   optionLabel="name"
                   optionValue="value"
-                  placeholder="選擇考試類型"
+                  placeholder="選擇考試或資料類型"
                   class="w-full"
                 />
               </div>
@@ -197,8 +190,8 @@
             <div class="flex flex-column gap-4">
               <FileUpload
                 ref="fileUpload"
-                accept="application/pdf"
-                :maxFileSize="10 * 1024 * 1024"
+                accept=".pdf,.ppt,.pptx,.zip,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/zip"
+                :maxFileSize="25 * 1024 * 1024"
                 class="w-full"
                 @select="onFileSelect"
                 :multiple="false"
@@ -209,7 +202,7 @@
                     <div class="flex gap-2">
                       <Button
                         @click="chooseCallback()"
-                        icon="pi pi-file-pdf"
+                        icon="pi pi-file"
                         rounded
                         outlined
                         severity="secondary"
@@ -217,7 +210,7 @@
                       ></Button>
                     </div>
                     <div v-if="form.file" class="text-sm text-500">
-                      {{ formatFileSize(form.file.size) }} / 10MB
+                      {{ formatFileSize(form.file.size) }} / 25MB
                     </div>
                   </div>
                 </template>
@@ -226,7 +219,10 @@
                   <div v-if="form.file" class="flex flex-col gap">
                     <div class="p-4 surface-50 border-1 border-round">
                       <div class="flex align-items-center gap-3">
-                        <i class="pi pi-file-pdf text-2xl"></i>
+                        <i
+                          :class="isSelectedFilePdf ? 'pi pi-file-pdf' : 'pi pi-file'"
+                          class="text-2xl"
+                        ></i>
                         <div class="flex-1">
                           <div class="font-semibold text-overflow-ellipsis overflow-hidden">
                             {{ form.file.name }}
@@ -256,8 +252,10 @@
                     <i
                       class="pi pi-cloud-upload border-2 border-round p-5 text-4xl text-500 mb-3"
                     ></i>
-                    <p class="m-0 text-600">將 PDF 檔案拖放至此處以上傳</p>
-                    <p class="m-0 text-sm text-500 mt-2">僅接受 PDF 檔案，檔案大小最大 10MB</p>
+                    <p class="m-0 text-600">將檔案拖放至此處以上傳</p>
+                    <p class="m-0 text-sm text-500 mt-2">
+                      支援 PDF、PPT、PPTX、ZIP 檔案，檔案大小最大 25MB
+                    </p>
                   </div>
                 </template>
               </FileUpload>
@@ -314,6 +312,7 @@
               />
               <div class="flex gap-2.5">
                 <Button
+                  v-if="isSelectedFilePdf"
                   icon="pi pi-eye"
                   label="預覽"
                   severity="secondary"
@@ -363,6 +362,7 @@ import { PDFDocument } from 'pdf-lib'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
 import { useMountOnce } from '../utils/useMountOnce'
+import { useCourseCategories } from '../utils/useCourseCategories'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('./PdfPreviewModal.vue'))
 
@@ -380,22 +380,38 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'upload-success'])
 
 const toast = useToast()
+const { categoryOptions, fetchCategories, getCategoryName } = useCourseCategories()
 
-const MAX_FILE_BYTES = 10 * 1024 * 1024
+const MAX_FILE_BYTES = 25 * 1024 * 1024
 
 // Backend 400 details shown to the user in Chinese
 const UPLOAD_ERROR_MESSAGES = {
-  'File size exceeds 10MB limit': '檔案超過 10MB 上限',
+  'File size exceeds 10MB limit': '檔案超過大小上限',
+  'File size must be between 1 byte and 25MB': '檔案超過 25MB 上限',
   'File is not a valid PDF': '檔案不是有效的 PDF',
   'Only PDF files are allowed': '僅接受 PDF 檔案',
+  'Only .pdf, .ppt, .pptx, and .zip files are allowed': '僅接受 PDF、PPT、PPTX 或 ZIP 檔案',
 }
 
 class PdfPrepareError extends Error {}
 
+const isPdfFile = (file) =>
+  Boolean(file && (file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '')))
+
+const isSelectedFilePdf = computed(() => isPdfFile(form.value.file))
+
 const describeInvalidFile = (file) => {
-  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '')
-  if (!isPdf) return '僅接受 PDF 檔案'
-  if (file.size > MAX_FILE_BYTES) return '檔案超過 10MB 上限'
+  const allowed =
+    isPdfFile(file) ||
+    /\.(ppt|pptx|zip)$/i.test(file.name || '') ||
+    [
+      'application/vnd.ms-powerpoint',
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      'application/zip',
+      'application/x-zip-compressed',
+    ].includes(file.type)
+  if (!allowed) return '僅接受 PDF、PPT、PPTX 或 ZIP 檔案'
+  if (file.size > MAX_FILE_BYTES) return '檔案超過 25MB 上限'
   return null
 }
 
@@ -490,24 +506,12 @@ function validateFilename() {
   isFilenameValid.value = regex.test(form.value.filename)
 }
 
-function getCategoryName(code) {
-  const categories = {
-    freshman: '大一課程',
-    sophomore: '大二課程',
-    junior: '大三課程',
-    senior: '大四課程',
-    graduate: '研究所課程',
-    interdisciplinary: '跨領域課程',
-    general: '通識課程',
-  }
-  return categories[code] || code
-}
-
 function getTypeName(code) {
   const types = {
     midterm: '期中考',
     final: '期末考',
     quiz: '小考',
+    material: '教材',
     other: '其他',
   }
   return types[code] || code
@@ -551,10 +555,12 @@ const handleUpload = async () => {
   try {
     uploading.value = true
 
-    const cleanFile = await prepareAnonymousPdf(form.value.file)
+    const uploadFile = isPdfFile(form.value.file)
+      ? await prepareAnonymousPdf(form.value.file)
+      : form.value.file
 
     const formData = new FormData()
-    formData.append('file', cleanFile)
+    formData.append('file', uploadFile)
     formData.append('subject', String(form.value.subject ?? '').trim())
     formData.append('category', form.value.category)
     formData.append('professor', String(form.value.professor ?? '').trim())
@@ -722,6 +728,9 @@ watch(
 watch(
   () => props.modelValue,
   (newValue, oldValue) => {
+    if (newValue === true) {
+      void fetchCategories()
+    }
     if (oldValue === true && newValue === false) {
       resetForm()
     }

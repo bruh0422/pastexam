@@ -9,7 +9,7 @@ import {
   getLocalItem,
 } from '../../utils/storage'
 
-const apiBaseUrl = import.meta.env.VITE_API_BASE_URL
+const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api'
 let unauthorizedToastActive = false
 let unauthorizedToastTimer = null
 
@@ -141,7 +141,12 @@ api.interceptors.response.use(
     const status = error.response?.status
     const requestUrl = error.config?.url || ''
     const method = (error.config?.method || '').toLowerCase()
-    const isLoginRequest = status === 401 && method === 'post' && requestUrl.includes('/auth/login')
+    const isLoginRequest =
+      status === 401 &&
+      method === 'post' &&
+      (requestUrl.includes('/auth/login') ||
+        requestUrl.includes('/auth/google') ||
+        requestUrl.includes('/auth/firebase'))
 
     if (isLoginRequest) {
       error.isInvalidCredentials = true

@@ -1,26 +1,22 @@
-import { api, bindUnauthorizedWebSocket, buildWebSocketUrl } from './client'
-import { STORAGE_KEYS, getSessionItem, getLocalItem } from '../../utils/storage'
+import { api } from './client'
 
 export const aiExamService = {
+  getModels() {
+    return api.get('/ai-exam/models')
+  },
+
   generateMockExam(params) {
     return api.post('/ai-exam/generate', {
       archive_ids: params.archive_ids,
+      model: params.model || null,
       prompt: params.prompt || null,
-      // Only send a temperature when asked; Gemini 3 works best with its default
+      // Only send a temperature when asked; Gemini works best with its default
       temperature: params.temperature ?? null,
     })
   },
 
-  openTaskStatusWebSocket(taskId, { token } = {}) {
-    const authToken =
-      token ??
-      getSessionItem(STORAGE_KEYS.session.AUTH_TOKEN) ??
-      getLocalItem(STORAGE_KEYS.local.AUTH_TOKEN)
-    const url = buildWebSocketUrl(`/ai-exam/ws/task/${taskId}`, {
-      queryParams: authToken ? { token: authToken } : {},
-    })
-    if (!url) return null
-    return bindUnauthorizedWebSocket(new WebSocket(url))
+  getTaskStatus(taskId) {
+    return api.get(`/ai-exam/task/${taskId}`)
   },
 
   deleteTask(taskId) {

@@ -17,7 +17,6 @@ vi.mock('@/utils/storage', async (importOriginal) => ({
 vi.mock('@/views/Home.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/views/Archive.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/views/Admin.vue', () => ({ default: { template: '<div />' } }))
-vi.mock('@/views/LoginCallback.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/views/NotFound.vue', () => ({ default: { template: '<div />' } }))
 
 const { default: router } = await import('@/router/index.js')
@@ -61,11 +60,5 @@ describe('router guard', () => {
 
   it('lets everyone reach unknown routes', async () => {
     expect(await visit('/nowhere')).toBe('NotFound')
-  })
-
-  it('does not log in from a token in the callback URL', async () => {
-    // Tokens in links would let anyone log a victim into the attacker's account
-    expect(await visit('/login/callback?token=forged')).toBe('LoginCallback')
-    expect(authMocks.setToken).not.toHaveBeenCalled()
   })
 })

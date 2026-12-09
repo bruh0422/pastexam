@@ -157,6 +157,39 @@
             建議選擇 2-3 份考古題以獲得最佳生成效果（已選擇 {{ selectedArchiveIds.length }}/3）
           </small>
         </div>
+
+        <div class="field mt-1">
+          <div class="flex align-items-center justify-content-between mb-2">
+            <label for="aiModelSelect" class="font-semibold">Gemini 模型</label>
+            <Button
+              icon="pi pi-refresh"
+              label="重新整理"
+              text
+              size="small"
+              :loading="modelsLoading"
+              @click="loadAvailableModels"
+            />
+          </div>
+          <Select
+            id="aiModelSelect"
+            v-model="selectedModel"
+            :options="availableModels"
+            :loading="modelsLoading"
+            editable
+            filter
+            placeholder="選擇或輸入 Gemini 模型（例如 gemini-2.5-flash）"
+            class="w-full"
+          />
+          <small class="block mt-1 text-500">
+            <template v-if="modelsSource === 'gemini_api'">
+              已從 Gemini API 載入
+              {{ availableModels.length }} 個可用模型，也可直接搜尋或手動輸入模型名稱
+            </template>
+            <template v-else>
+              設定 API Key 後將自動從 Gemini API 抓取最新可用模型，也可直接輸入模型名稱
+            </template>
+          </small>
+        </div>
       </div>
 
       <div
@@ -397,9 +430,17 @@ import { aiExamService, courseService, archiveService } from '../api'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { useUnauthorizedEvent } from '../utils/useUnauthorizedEvent'
 import { isUnauthorizedError } from '../utils/http'
-import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
+import {
+  STORAGE_KEYS,
+  getLocalItem,
+  setLocalItem,
+  getLocalJson,
+  setLocalJson,
+  removeLocalItem,
+} from '../utils/storage'
 import { renderExamMarkdown, printExam } from '../utils/examMarkdown'
 import { getCurrentUser } from '../utils/auth'
+import { useCourseCategories } from '../utils/useCourseCategories'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('./PdfPreviewModal.vue'))
 
@@ -427,6 +468,24 @@ const apiKeyForm = ref({ key: '' })
 const apiKeyLoading = ref(false)
 
 const TASK_STORAGE_KEY = STORAGE_KEYS.local.AI_EXAM_CURRENT_TASK
+const MODEL_STORAGE_KEY = STORAGE_KEYS.local.AI_EXAM_MODEL
+const DEFAULT_GEMINI_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+]
+const availableModels = ref([...DEFAULT_GEMINI_MODELS])
+const modelsLoading = ref(false)
+const modelsSource = ref('default')
+const selectedModel = ref(getLocalItem(MODEL_STORAGE_KEY) || 'gemini-2.5-flash')
+
+watch(selectedModel, (val) => {
+  const trimmed = typeof val === 'string' ? val.trim() : ''
+  if (trimmed) {
+    setLocalItem(MODEL_STORAGE_KEY, trimmed)
+  }
+})
 
 const form = ref({
   category: null,
@@ -434,15 +493,7 @@ const form = ref({
   professor: null,
 })
 
-const categoryOptions = [
-  { name: '大一課程', value: 'freshman' },
-  { name: '大二課程', value: 'sophomore' },
-  { name: '大三課程', value: 'junior' },
-  { name: '大四課程', value: 'senior' },
-  { name: '研究所課程', value: 'graduate' },
-  { name: '跨領域課程', value: 'interdisciplinary' },
-  { name: '通識課程', value: 'general' },
-]
+const { categoryOptions, fetchCategories } = useCourseCategories()
 
 const headerMetaItems = computed(() => {
   const courseName = (form.value.course_name || '').trim()
@@ -778,33 +829,22 @@ const downloadArchiveFromPreview = async (done) => {
   }
 }
 
-let taskWebSocket = null
+let pollTimer = null
+let pollSeq = 0
 let closeResetTimeoutId = null
 
-// Generation takes minutes, so a dropped connection (sleep, network switch, deploy)
-// is retried instead of forgetting a task that is still running on the server
+// Generation takes minutes, so transient polling errors (sleep, network switch)
+// are retried instead of forgetting a task that is still running on the server
+const POLL_INTERVAL_MS = 2500
 const MAX_RECONNECT_ATTEMPTS = 5
 let reconnectAttempts = 0
-let reconnectTimer = null
 
-const cancelReconnect = () => {
-  if (reconnectTimer) {
-    clearTimeout(reconnectTimer)
-    reconnectTimer = null
+const stopTaskPolling = () => {
+  pollSeq += 1
+  if (pollTimer) {
+    clearTimeout(pollTimer)
+    pollTimer = null
   }
-}
-
-const closeTaskWebSocket = () => {
-  cancelReconnect()
-  if (!taskWebSocket) return
-  try {
-    // Mark as intentional close so onclose/onerror won't flip UI to error.
-    taskWebSocket.__manualClose = true
-    taskWebSocket.close()
-  } catch {
-    // ignore
-  }
-  taskWebSocket = null
 }
 
 // Error codes sent by the backend for failed or missing tasks
@@ -886,110 +926,80 @@ const handleTaskStatusData = (statusData, context = {}) => {
   return false
 }
 
-const startTaskWebSocketStream = (taskId, context = {}) => {
-  closeTaskWebSocket()
+const startTaskPolling = (taskId, context = {}) => {
+  stopTaskPolling()
+  const mySeq = pollSeq
+  taskStatus.value = 'pending'
 
-  let finished = false
-  try {
-    taskWebSocket = aiExamService.openTaskStatusWebSocket(taskId)
-    if (!taskWebSocket) return false
-  } catch (e) {
-    console.error('Failed to create WebSocket:', e)
-    taskWebSocket = null
-    return false
-  }
+  const pollOnce = async () => {
+    if (mySeq !== pollSeq || currentStep.value !== 'generating') return
 
-  const socket = taskWebSocket
-
-  socket.onopen = () => {
-    taskStatus.value = 'pending'
-  }
-
-  socket.onmessage = (event) => {
     try {
-      const statusData = JSON.parse(event.data)
-      if (!statusData || typeof statusData !== 'object') {
-        throw new Error('Invalid status payload: not an object')
-      }
-      if (!statusData.task_id) {
-        throw new Error('Invalid status payload: missing task_id')
+      const { data: statusData } = await aiExamService.getTaskStatus(taskId)
+      if (mySeq !== pollSeq || currentStep.value !== 'generating') return
+
+      if (!statusData || typeof statusData !== 'object' || !statusData.task_id) {
+        throw new Error('Invalid status payload')
       }
       if (statusData.task_id !== taskId) {
         throw new Error(
           `Invalid status payload: task_id mismatch (expected ${taskId}, got ${statusData.task_id})`
         )
       }
-      // Only a real status update proves the connection works; the server accepts
-      // sockets before checking the task, so onopen alone must not reset the count
+
       reconnectAttempts = 0
       if (statusData.status) {
         taskStatus.value = statusData.status
       }
-      finished = handleTaskStatusData(statusData, context)
+
+      const finished = handleTaskStatusData(statusData, context)
       if (finished) {
-        closeTaskWebSocket()
+        stopTaskPolling()
+        return
       }
-    } catch (e) {
-      console.error('Failed to parse WebSocket message:', e)
-      if (!socket.__manualClose && !finished && currentStep.value === 'generating') {
-        closeTaskWebSocket()
+
+      pollTimer = setTimeout(pollOnce, POLL_INTERVAL_MS)
+    } catch (error) {
+      if (mySeq !== pollSeq || currentStep.value !== 'generating') return
+
+      const status = error?.response?.status
+      if (status === 401) {
+        stopTaskPolling()
+        return
+      }
+      if (status === 403 || status === 404) {
+        stopTaskPolling()
         clearTaskFromStorage()
         currentTaskId.value = null
         taskStatus.value = ''
-        errorMessage.value = '狀態更新格式錯誤或任務不一致，請稍後再試'
+        errorMessage.value = TASK_ERROR_MESSAGES.expired
         currentStep.value = 'error'
-        toast.add({
-          severity: 'error',
-          summary: '連線失敗',
-          detail: errorMessage.value,
-          life: 3000,
-        })
+        return
       }
-    }
-  }
 
-  const handleDisconnect = (event) => {
-    if (socket.__manualClose || socket.__disconnectHandled || finished) return
-    socket.__disconnectHandled = true
-    if (currentStep.value !== 'generating') return
-    if (taskWebSocket === socket) taskWebSocket = null
+      if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+        const delay = Math.min(1000 * 2 ** reconnectAttempts, 15000)
+        reconnectAttempts += 1
+        pollTimer = setTimeout(pollOnce, delay)
+        return
+      }
 
-    // 1008: the task does not exist or belongs to someone else; retrying cannot help
-    if (event?.code === 1008) {
-      clearTaskFromStorage()
-      currentTaskId.value = null
+      stopTaskPolling()
+      // Keep the saved task: it may still finish, and 重新連線 can pick it up later
       taskStatus.value = ''
-      errorMessage.value = TASK_ERROR_MESSAGES.expired
+      errorMessage.value =
+        '與伺服器的連線中斷，生成可能仍在背景進行。請稍後按「重新連線」查看結果。'
       currentStep.value = 'error'
-      return
+      toast.add({
+        severity: 'warn',
+        summary: '連線中斷',
+        detail: errorMessage.value,
+        life: 5000,
+      })
     }
-
-    if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-      const delay = Math.min(1000 * 2 ** reconnectAttempts, 15000)
-      reconnectAttempts += 1
-      reconnectTimer = setTimeout(() => {
-        reconnectTimer = null
-        if (currentStep.value !== 'generating' || currentTaskId.value !== taskId) return
-        startTaskWebSocketStream(taskId, context)
-      }, delay)
-      return
-    }
-
-    // Keep the saved task: it may still finish, and 重新連線 can pick it up later
-    taskStatus.value = ''
-    errorMessage.value = '與伺服器的連線中斷，生成可能仍在背景進行。請稍後按「重新連線」查看結果。'
-    currentStep.value = 'error'
-    toast.add({
-      severity: 'warn',
-      summary: '連線中斷',
-      detail: errorMessage.value,
-      life: 5000,
-    })
   }
 
-  socket.onerror = handleDisconnect
-  socket.onclose = handleDisconnect
-
+  void pollOnce()
   return true
 }
 
@@ -1101,7 +1111,7 @@ const resumeTask = async (taskId) => {
   currentStep.value = 'generating'
   taskStatus.value = ''
 
-  const started = startTaskWebSocketStream(taskId, {
+  const started = startTaskPolling(taskId, {
     category: form.value.category || 'resumed',
     courseName: form.value.course_name || 'resumed',
     professor: form.value.professor || 'resumed',
@@ -1129,8 +1139,10 @@ const generateExam = async () => {
   taskStatus.value = ''
 
   try {
+    const model = typeof selectedModel.value === 'string' ? selectedModel.value.trim() : ''
     const { data: taskData } = await aiExamService.generateMockExam({
       archive_ids: selectedArchiveIds.value,
+      model: model || null,
     })
 
     const taskId = taskData.task_id
@@ -1141,7 +1153,7 @@ const generateExam = async () => {
       professor: form.value.professor,
     })
 
-    const started = startTaskWebSocketStream(taskId, {
+    const started = startTaskPolling(taskId, {
       category: form.value.category,
       courseName: form.value.course_name,
       professor: form.value.professor,
@@ -1192,7 +1204,11 @@ const generateExam = async () => {
       if (isUnauthorizedError(error)) {
         return
       }
-      errorMessage.value = '提交失敗，請稍後再試'
+      const detail = error.response?.data?.detail
+      errorMessage.value =
+        error.response?.status === 400 && typeof detail === 'string' && detail.trim()
+          ? detail
+          : '提交失敗，請稍後再試'
       toast.add({
         severity: 'error',
         summary: '提交失敗',
@@ -1275,8 +1291,10 @@ const handleVisibleChange = async (newVal) => {
       clearTimeout(closeResetTimeoutId)
       closeResetTimeoutId = null
     }
-    // Load API key status
+    // Load API key status & available Gemini models & categories
     loadApiKeyStatus()
+    loadAvailableModels()
+    fetchCategories()
 
     // Check for unfinished task when modal opens
     let savedTask = loadTaskFromStorage()
@@ -1306,7 +1324,7 @@ const handleVisibleChange = async (newVal) => {
       currentStep.value = 'selectProfessor'
     }
   } else {
-    closeTaskWebSocket()
+    stopTaskPolling()
 
     closeResetTimeoutId = setTimeout(() => {
       const savedTask = loadTaskFromStorage()
@@ -1324,8 +1342,30 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  closeTaskWebSocket()
+  stopTaskPolling()
 })
+
+const loadAvailableModels = async () => {
+  if (typeof aiExamService.getModels !== 'function') return
+  modelsLoading.value = true
+  try {
+    const { data } = await aiExamService.getModels()
+    const list = Array.isArray(data?.models)
+      ? data.models.map((m) => (typeof m === 'string' ? m : m?.value)).filter(Boolean)
+      : []
+    if (list.length > 0) {
+      availableModels.value = list
+    }
+    modelsSource.value = data?.source || 'default'
+    if (!getLocalItem(MODEL_STORAGE_KEY) && data?.default_model) {
+      selectedModel.value = data.default_model
+    }
+  } catch (error) {
+    console.error('Failed to load AI exam models:', error)
+  } finally {
+    modelsLoading.value = false
+  }
+}
 
 // API key helpers
 const loadApiKeyStatus = async () => {
@@ -1361,6 +1401,7 @@ const saveApiKey = async () => {
     const response = await aiExamService.updateApiKey(apiKeyForm.value.key)
     apiKeyStatus.value = response.data
     apiKeyForm.value.key = ''
+    await loadAvailableModels()
 
     toast.add({
       severity: 'success',
@@ -1390,6 +1431,7 @@ const clearApiKey = async () => {
     const response = await aiExamService.updateApiKey('')
     apiKeyStatus.value = response.data
     apiKeyForm.value.key = ''
+    await loadAvailableModels()
 
     toast.add({
       severity: 'success',

@@ -1,5 +1,25 @@
 import { api } from './client'
 
+export const getCategories = () => {
+  return api.get('/courses/admin/categories')
+}
+
+export const createCategory = (categoryData) => {
+  return api.post('/courses/admin/categories', categoryData)
+}
+
+export const updateCategory = (key, categoryData) => {
+  return api.put(`/courses/admin/categories/${encodeURIComponent(key)}`, categoryData)
+}
+
+export const deleteCategory = (key) => {
+  return api.delete(`/courses/admin/categories/${encodeURIComponent(key)}`)
+}
+
+export const reorderCategories = (keys) => {
+  return api.put('/courses/admin/categories/reorder', { keys })
+}
+
 export const getCourses = () => {
   return api.get('/courses/admin/courses')
 }

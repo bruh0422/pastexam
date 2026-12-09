@@ -24,7 +24,7 @@
             alt="favicon"
             class="mr-2 inline-block align-middle w-[20px] h-[20px] md:w-[24px] md:h-[24px]"
           />
-          交大資工考古題系統
+          中山資工考古題系統
         </span>
       </template>
       <template #end>
@@ -60,7 +60,7 @@
               v-else
               icon="pi pi-sign-in"
               label="登入"
-              @click="handleOAuthLogin"
+              @click="openLoginDialog"
               severity="secondary"
               size="small"
               outlined
@@ -81,7 +81,7 @@
             <Button
               v-else
               icon="pi pi-sign-in"
-              @click="handleOAuthLogin"
+              @click="openLoginDialog"
               severity="secondary"
               size="small"
               outlined
@@ -122,64 +122,72 @@
 
     <Dialog
       :visible="loginVisible"
-      @update:visible="loginVisible = $event"
-      header="登入"
+      @update:visible="handleLoginDialogClose"
       :modal="true"
       :draggable="false"
-      :closeOnEscape="false"
-      :style="{ width: '350px', maxWidth: '85vw' }"
-      :autoFocus="false"
+      :closeOnEscape="true"
+      :style="{ width: '400px', maxWidth: '90vw' }"
+      class="login-dialog"
+      :pt="{ root: { 'aria-label': '登入', 'aria-labelledby': null } }"
     >
-      <div class="p-fluid w-full">
-        <div class="field mt-2 w-full">
+      <template #header>
+        <div class="flex align-items-center gap-2.5">
+          <i class="pi pi-sign-in text-2xl" />
+          <div class="text-xl leading-tight font-semibold">登入</div>
+        </div>
+      </template>
+
+      <div class="flex flex-column gap-3 w-full">
+        <template v-if="firebaseEnabled">
+          <Button
+            icon="pi pi-google"
+            label="使用 Google 帳號登入"
+            :loading="googleLoading"
+            :disabled="loading"
+            @click="handleGoogleLogin"
+            class="w-full"
+            aria-label="Google Login"
+          />
+          <Divider align="center" class="my-1">
+            <span class="text-sm" style="color: var(--text-secondary)">或使用帳號密碼登入</span>
+          </Divider>
+        </template>
+
+        <form class="flex flex-column gap-4 w-full mt-1" @submit.prevent="handleLocalLogin">
           <FloatLabel variant="on" class="w-full">
             <InputText
-              id="username"
-              v-model="username"
+              id="login-username"
+              v-model="loginForm.username"
+              autocomplete="username"
               class="w-full"
-              @keyup.enter="handleLocalLogin"
+              :disabled="loading || googleLoading"
             />
-            <label for="username">帳號</label>
+            <label for="login-username">帳號</label>
           </FloatLabel>
-        </div>
-        <div class="field mt-3 w-full">
+
           <FloatLabel variant="on" class="w-full">
             <Password
-              id="password"
-              v-model="password"
-              toggleMask
+              inputId="login-password"
+              v-model="loginForm.password"
               :feedback="false"
+              toggleMask
+              autocomplete="current-password"
               class="w-full"
               inputClass="w-full"
-              @keyup.enter="handleLocalLogin"
+              :disabled="loading || googleLoading"
             />
-            <label for="password">密碼</label>
+            <label for="login-password">密碼</label>
           </FloatLabel>
-        </div>
-        <div class="field mt-4">
+
           <Button
-            label="登入"
             type="submit"
-            class="p-button-primary w-full"
-            @click="handleLocalLogin"
+            label="登入"
+            icon="pi pi-sign-in"
             :loading="loading"
+            :disabled="googleLoading || !canSubmitLocalLogin"
+            class="w-full"
           />
-        </div>
-
-        <div class="field mt-3">
-          <Divider align="center">
-            <span class="text-sm text-600">OR</span>
-          </Divider>
-        </div>
-
-        <div class="flex justify-content-between mt-3">
-          <Button
-            icon="pi pi-graduation-cap"
-            label="NYCU OAuth"
-            class="p-button-secondary p-button-outlined w-full"
-            @click="handleOAuthLogin"
-          />
-        </div>
+        </form>
       </div>
     </Dialog>
 
@@ -287,6 +295,7 @@
 <script>
 import { defineAsyncComponent } from 'vue'
 import { getCurrentUser, isAuthenticated, setToken } from '../utils/auth.js'
+import { isFirebaseConfigured, signInWithGoogle, signOutFirebase } from '../utils/firebase'
 import { useTheme } from '../utils/useTheme'
 import { authService } from '../api'
 import { useRouter } from 'vue-router'
@@ -313,12 +322,15 @@ export default {
   emits: ['toggle-sidebar'],
   data() {
     return {
-      loginVisible: false,
-      username: '',
-      password: '',
       isAuthenticated: false,
       userData: null,
       loading: false,
+      googleLoading: false,
+      loginVisible: false,
+      loginForm: {
+        username: '',
+        password: '',
+      },
       issueReportVisible: false,
       issueForm: {
         type: '',
@@ -501,52 +513,89 @@ export default {
 
     openLoginDialog() {
       this.loginVisible = true
-      trackEvent(EVENTS.LOGIN, { type: 'dialog-open' })
     },
 
-    async handleLocalLogin() {
-      if (!this.username || !this.password) {
-        this.toast.add({
-          severity: 'error',
-          summary: '錯誤',
-          detail: '請輸入帳號和密碼',
-          life: 3000,
-        })
-        return
+    closeLoginDialog() {
+      this.loginVisible = false
+      this.loginForm = {
+        username: '',
+        password: '',
       }
+    },
 
-      this.loading = true
+    handleLoginDialogClose(visible) {
+      this.loginVisible = visible
+      if (!visible) {
+        this.loginForm = {
+          username: '',
+          password: '',
+        }
+      }
+    },
+
+    async handleGoogleLogin() {
+      if (this.googleLoading || this.loading) return
+      this.googleLoading = true
       try {
-        const response = await authService.localLogin(this.username, this.password)
+        const idToken = await signInWithGoogle()
+        const response = await authService.googleLogin(idToken)
         setToken(response.access_token)
-        this.loginVisible = false
         this.checkAuthentication()
-        this.username = ''
-        this.password = ''
+        this.closeLoginDialog()
 
-        trackEvent(EVENTS.LOGIN_LOCAL, { success: true })
-
+        trackEvent(EVENTS.LOGIN, { type: 'firebase-google', success: true })
         await this.router.push('/archive')
       } catch (error) {
+        if (
+          error?.code === 'auth/popup-closed-by-user' ||
+          error?.code === 'auth/cancelled-popup-request'
+        ) {
+          return
+        }
         console.error('Login failed:', error)
-        trackEvent(EVENTS.LOGIN_LOCAL, { success: false })
+        trackEvent(EVENTS.LOGIN, { type: 'firebase-google', success: false })
         this.toast.add({
           severity: 'error',
           summary: '登入失敗',
-          detail:
-            error?.response?.status === 429 ? '登入失敗次數過多，請稍後再試' : '帳號或密碼錯誤',
-          life: 3000,
+          detail: error?.response?.data?.detail || error?.message || 'Google 登入失敗，請稍後再試',
+          life: 4000,
+        })
+      } finally {
+        this.googleLoading = false
+      }
+    },
+
+    async handleLocalLogin() {
+      const username = (this.loginForm.username || '').trim()
+      const password = this.loginForm.password || ''
+      if (!username || !password || this.loading || this.googleLoading) return
+
+      this.loading = true
+      try {
+        const response = await authService.login(username, password)
+        setToken(response.access_token)
+        this.checkAuthentication()
+        this.closeLoginDialog()
+
+        trackEvent(EVENTS.LOGIN_LOCAL, { success: true })
+        await this.router.push('/archive')
+      } catch (error) {
+        console.error('Local login failed:', error)
+        trackEvent(EVENTS.LOGIN_LOCAL, { success: false })
+        const status = error?.response?.status
+        const detail =
+          error?.isInvalidCredentials || status === 401
+            ? '帳號或密碼錯誤'
+            : error?.response?.data?.detail || '登入失敗，請稍後再試'
+        this.toast.add({
+          severity: 'error',
+          summary: '登入失敗',
+          detail,
+          life: 4000,
         })
       } finally {
         this.loading = false
       }
-    },
-
-    handleOAuthLogin() {
-      this.loginVisible = false
-      trackEvent(EVENTS.LOGIN, { type: 'direct-oauth' })
-      // trackEvent(EVENTS.LOGIN_OAUTH, { provider: 'NYCU' })
-      authService.login()
     },
 
     checkAuthentication() {
@@ -574,6 +623,7 @@ export default {
         trackEvent(EVENTS.LOGOUT, { success: false })
       }
 
+      await signOutFirebase()
       removeSessionItem(STORAGE_KEYS.session.AUTH_TOKEN)
       removeLocalItem(STORAGE_KEYS.local.SELECTED_SUBJECT)
       removeLocalItem(STORAGE_KEYS.local.ADMIN_CURRENT_TAB)
@@ -601,16 +651,6 @@ export default {
       trackEvent(EVENTS.OPEN_ISSUE_REPORT)
     },
 
-    closeIssueReportDialog() {
-      this.issueReportVisible = false
-      this.issueForm = {
-        type: '',
-        title: '',
-        description: '',
-        contact: '',
-      }
-    },
-
     async openAIExamDialog() {
       this.aiExamDialogVisible = true
       if (!this.coursesList) {
@@ -630,6 +670,16 @@ export default {
             life: 3000,
           })
         }
+      }
+    },
+
+    closeIssueReportDialog() {
+      this.issueReportVisible = false
+      this.issueForm = {
+        type: '',
+        title: '',
+        description: '',
+        contact: '',
       }
     },
 
@@ -844,7 +894,7 @@ export default {
       body += '```\n'
       body += '</details>\n\n'
 
-      body += '---\n*此問題由交大資工考古題系統自動產生*'
+      body += '---\n*此問題由中山資工考古題系統自動產生*'
 
       return body
     },
@@ -904,6 +954,14 @@ export default {
       }
 
       return items
+    },
+
+    firebaseEnabled() {
+      return isFirebaseConfigured()
+    },
+
+    canSubmitLocalLogin() {
+      return Boolean(this.loginForm.username.trim() && this.loginForm.password)
     },
 
     canSubmitIssue() {

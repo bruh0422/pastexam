@@ -8,9 +8,7 @@ const confirmRequireMock = vi.hoisted(() => vi.fn((options) => options.accept &&
 const unauthorizedHandlers = vi.hoisted(() => [])
 const clipboardWriteMock = vi.hoisted(() => vi.fn())
 const isUnauthorizedErrorMock = vi.hoisted(() => vi.fn(() => false))
-const webSocketInstances = vi.hoisted(() => [])
 let originalClipboard
-let originalWebSocket
 let consoleErrorSpy
 
 const coursesList = {
@@ -55,11 +53,10 @@ const taskResult = {
 }
 
 const aiExamServiceMock = vi.hoisted(() => ({
+  getModels: vi.fn(),
   getApiKeyStatus: vi.fn(),
   generateMockExam: vi.fn(),
-  openTaskStatusWebSocket: vi.fn(
-    (taskId) => new WebSocket(`ws://localhost/api/ai-exam/ws/task/${taskId}`)
-  ),
+  getTaskStatus: vi.fn(),
   updateApiKey: vi.fn(),
   clearApiKey: vi.fn(),
 }))
@@ -147,7 +144,6 @@ describe('GenerateAIExamModal', () => {
     vi.useFakeTimers()
     consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     unauthorizedHandlers.length = 0
-    webSocketInstances.length = 0
     if (typeof navigator === 'undefined') {
       globalThis.navigator = { clipboard: { writeText: clipboardWriteMock } }
       originalClipboard = undefined
@@ -157,8 +153,21 @@ describe('GenerateAIExamModal', () => {
     }
     clipboardWriteMock.mockReset()
     clipboardWriteMock.mockResolvedValue()
+    aiExamServiceMock.getModels.mockResolvedValue({
+      data: {
+        default_model: 'gemini-2.5-flash',
+        source: 'gemini_api',
+        models: [
+          { label: 'Gemini 2.5 Flash', value: 'gemini-2.5-flash' },
+          { label: 'Gemini 2.5 Pro', value: 'gemini-2.5-pro' },
+        ],
+      },
+    })
     aiExamServiceMock.getApiKeyStatus.mockResolvedValue({ data: { has_api_key: false } })
     aiExamServiceMock.generateMockExam.mockResolvedValue({ data: { task_id: 'task-1' } })
+    aiExamServiceMock.getTaskStatus.mockResolvedValue({
+      data: { task_id: 'task-1', status: 'pending' },
+    })
     aiExamServiceMock.updateApiKey.mockResolvedValue({ data: { has_api_key: true } })
     aiExamServiceMock.clearApiKey.mockResolvedValue({})
     courseServiceMock.getCourseArchives.mockResolvedValue(archiveResponse)
@@ -167,27 +176,6 @@ describe('GenerateAIExamModal', () => {
     confirmRequireMock.mockClear()
     isUnauthorizedErrorMock.mockReturnValue(false)
     localStorage.clear()
-
-    originalWebSocket = globalThis.WebSocket
-    globalThis.WebSocket = vi.fn(function WebSocket(url) {
-      const socket = {
-        url,
-        onmessage: null,
-        onerror: null,
-        onclose: null,
-        close: vi.fn(() => {
-          socket.onclose?.()
-        }),
-        emitMessage(data) {
-          socket.onmessage?.({ data: JSON.stringify(data) })
-        },
-        emitError() {
-          socket.onerror?.()
-        },
-      }
-      webSocketInstances.push(socket)
-      return socket
-    })
   })
 
   afterEach(() => {
@@ -198,7 +186,6 @@ describe('GenerateAIExamModal', () => {
     if (typeof navigator !== 'undefined') {
       navigator.clipboard = originalClipboard
     }
-    globalThis.WebSocket = originalWebSocket
   })
 
   it('initialises when it is mounted already visible', async () => {
@@ -248,9 +235,12 @@ describe('GenerateAIExamModal', () => {
     await vm.copyContent()
     expect(clipboardWriteMock).toHaveBeenCalledWith('Generated text')
 
+    aiExamServiceMock.getModels.mockClear()
     vm.apiKeyForm.key = 'test-key'
     await vm.saveApiKey()
     expect(aiExamServiceMock.updateApiKey).toHaveBeenCalledWith('test-key')
+    expect(aiExamServiceMock.getModels).toHaveBeenCalled()
+    expect(vm.modelsSource).toBe('gemini_api')
 
     vm.apiKeyForm.key = ''
     await vm.clearApiKey()
@@ -448,19 +438,22 @@ describe('GenerateAIExamModal', () => {
     vm.form.course_name = 'Calculus I'
     vm.form.professor = 'Prof. Lin'
 
+    vm.selectedModel = 'gemini-2.5-pro'
     aiExamServiceMock.generateMockExam.mockResolvedValueOnce({ data: { task_id: 'task-42' } })
+    aiExamServiceMock.getTaskStatus
+      .mockResolvedValueOnce({ data: { task_id: 'task-42', status: 'pending' } })
+      .mockResolvedValueOnce({ data: { task_id: 'task-42', ...taskResult } })
 
     await vm.generateExam()
     await flushPromises()
-    expect(webSocketInstances.length).toBe(1)
-    const socket = webSocketInstances[0]
-    expect(socket.url).toContain('ai-exam/ws/task/task-42')
-
-    socket.emitMessage({ task_id: 'task-42', status: 'pending' })
-    await flushPromises()
+    expect(aiExamServiceMock.generateMockExam).toHaveBeenCalledWith({
+      archive_ids: ['arch-1'],
+      model: 'gemini-2.5-pro',
+    })
+    expect(aiExamServiceMock.getTaskStatus).toHaveBeenCalledWith('task-42')
     expect(vm.currentStep).toBe('generating')
 
-    socket.emitMessage({ task_id: 'task-42', ...taskResult })
+    await vi.advanceTimersByTimeAsync(2500)
     await flushPromises()
 
     expect(vm.currentStep).toBe('result')
@@ -507,10 +500,10 @@ describe('GenerateAIExamModal', () => {
     vm.selectedArchiveIds = ['arch-1']
     vm.currentStep = 'selectArchives'
     aiExamServiceMock.generateMockExam.mockResolvedValueOnce({ data: { task_id: 'task-fail' } })
+    aiExamServiceMock.getTaskStatus.mockResolvedValueOnce({
+      data: { task_id: 'task-fail', status: 'failed' },
+    })
     await vm.generateExam()
-    await flushPromises()
-    expect(webSocketInstances.length).toBe(2)
-    webSocketInstances[1].emitMessage({ task_id: 'task-fail', status: 'failed' })
     await flushPromises()
     expect(vm.currentStep).toBe('error')
     expect(vm.errorMessage).toBe('生成失敗，請稍後再試')
@@ -526,29 +519,28 @@ describe('GenerateAIExamModal', () => {
     vm.selectedArchiveIds = ['arch-1']
     vm.currentStep = 'selectArchives'
     aiExamServiceMock.generateMockExam.mockResolvedValueOnce({ data: { task_id: 'task-error' } })
+    // 1 initial failure + 5 retry failures
+    for (let i = 0; i < 6; i++) {
+      aiExamServiceMock.getTaskStatus.mockRejectedValueOnce(new Error('network'))
+    }
     await vm.generateExam()
     await flushPromises()
-    expect(webSocketInstances.length).toBe(3)
-
-    // A dropped connection is retried; the task keeps running on the server
-    webSocketInstances[2].emitError()
-    await flushPromises()
     expect(vm.currentStep).toBe('generating')
-    vi.advanceTimersByTime(1000)
-    expect(webSocketInstances.length).toBe(4)
 
-    // After repeated failures it stops, but keeps the task so it can reconnect later
+    // Retries with exponential backoff, then keeps task so user can reconnect later
     for (let i = 0; i < 5; i++) {
-      webSocketInstances.at(-1).emitError()
-      vi.advanceTimersByTime(15000)
+      await vi.advanceTimersByTimeAsync(15000)
       await flushPromises()
     }
     expect(vm.currentStep).toBe('error')
     expect(vm.currentTaskId).toBe('task-error')
     expect(vm.errorMessage).toContain('重新連線')
-    const socketsBefore = webSocketInstances.length
+
+    aiExamServiceMock.getTaskStatus.mockResolvedValueOnce({
+      data: { task_id: 'task-error', status: 'pending' },
+    })
     await vm.resumeTask(vm.currentTaskId)
-    expect(webSocketInstances.length).toBe(socketsBefore + 1)
+    await flushPromises()
     expect(vm.currentStep).toBe('generating')
 
     wrapper.unmount()
@@ -567,12 +559,13 @@ describe('GenerateAIExamModal', () => {
       course_name: 'Calculus I',
       professor: 'Prof. Lin',
     })
+    aiExamServiceMock.getTaskStatus.mockResolvedValueOnce({
+      data: { task_id: 'task-resume', ...taskResult },
+    })
 
     await wrapper.setProps({ visible: true })
     await flushPromises()
-    expect(webSocketInstances.length).toBe(1)
-    webSocketInstances[0].emitMessage({ task_id: 'task-resume', ...taskResult })
-    await flushPromises()
+    expect(aiExamServiceMock.getTaskStatus).toHaveBeenCalledWith('task-resume')
     expect(vm.currentStep).toBe('result')
 
     await wrapper.setProps({ visible: false })
@@ -585,11 +578,12 @@ describe('GenerateAIExamModal', () => {
       course_name: 'Calculus I',
       professor: 'Prof. Lin',
     })
+    aiExamServiceMock.getTaskStatus.mockResolvedValueOnce({
+      data: { task_id: 'task-resume-failed', status: 'failed' },
+    })
     await wrapper.setProps({ visible: true })
     await flushPromises()
-    expect(webSocketInstances.length).toBe(2)
-    webSocketInstances[1].emitMessage({ task_id: 'task-resume-failed', status: 'failed' })
-    await flushPromises()
+    expect(aiExamServiceMock.getTaskStatus).toHaveBeenCalledWith('task-resume-failed')
     expect(vm.currentStep).toBe('error')
 
     wrapper.unmount()
@@ -703,9 +697,11 @@ describe('GenerateAIExamModal', () => {
     const vm = wrapper.vm
     vm.selectedArchiveIds = ['arch-1']
     vm.currentStep = 'selectArchives'
-    const socketsBefore = webSocketInstances.length
     aiExamServiceMock.generateMockExam.mockRejectedValueOnce({
       response: { status: 409, headers: { 'x-active-task-id': 'task-running' } },
+    })
+    aiExamServiceMock.getTaskStatus.mockResolvedValueOnce({
+      data: { task_id: 'task-running', status: 'pending' },
     })
 
     await vm.generateExam()
@@ -713,42 +709,20 @@ describe('GenerateAIExamModal', () => {
 
     expect(vm.currentStep).toBe('generating')
     expect(vm.currentTaskId).toBe('task-running')
-    expect(webSocketInstances.length).toBe(socketsBefore + 1)
+    expect(aiExamServiceMock.getTaskStatus).toHaveBeenCalledWith('task-running')
     wrapper.unmount()
   })
 
-  it('stops reconnecting when the server accepts and then closes every time', async () => {
-    const wrapper = mountModal()
-    await flushPromises()
-    const vm = wrapper.vm
-    await vm.resumeTask('task-gone')
-
-    // Accepted (onopen) and closed without a status message, over and over
-    for (let i = 0; i < 6; i++) {
-      const socket = webSocketInstances.at(-1)
-      socket.onopen?.()
-      socket.onclose?.({ code: 1011 })
-      vi.advanceTimersByTime(15000)
-      await flushPromises()
-    }
-
-    expect(vm.currentStep).toBe('error')
-    wrapper.unmount()
-  })
-
-  it("gives up at once on a task that is missing or not the user's (1008)", async () => {
+  it('gives up at once on a task that is missing or not the user (403/404)', async () => {
     const wrapper = mountModal()
     await flushPromises()
     const vm = wrapper.vm
     vm.saveTaskToStorage('task-other', {})
-    await vm.resumeTask('task-other')
-    const socketsBefore = webSocketInstances.length
+    aiExamServiceMock.getTaskStatus.mockRejectedValueOnce({ response: { status: 403 } })
 
-    webSocketInstances.at(-1).onclose?.({ code: 1008 })
-    vi.advanceTimersByTime(15000)
+    await vm.resumeTask('task-other')
     await flushPromises()
 
-    expect(webSocketInstances.length).toBe(socketsBefore)
     expect(vm.currentStep).toBe('error')
     expect(vm.currentTaskId).toBeNull()
     expect(localStorage.getItem('ai-exam-current-task')).toBeNull()
@@ -765,19 +739,18 @@ describe('GenerateAIExamModal', () => {
     aiExamServiceMock.generateMockExam.mockRejectedValueOnce({
       response: { status: 409, headers: { 'x-active-task-id': 'task-running' } },
     })
-
-    await vm.generateExam()
-    await flushPromises()
-    expect(vm.form.course_name).toBeNull()
-
-    webSocketInstances.at(-1).emitMessage({
-      task_id: 'task-running',
-      status: 'complete',
-      result: {
-        generated_content: '# Exam',
-        archives_used: [{ course: '演算法', professor: '王教授', name: 'Final' }],
+    aiExamServiceMock.getTaskStatus.mockResolvedValueOnce({
+      data: {
+        task_id: 'task-running',
+        status: 'complete',
+        result: {
+          generated_content: '# Exam',
+          archives_used: [{ course: '演算法', professor: '王教授', name: 'Final' }],
+        },
       },
     })
+
+    await vm.generateExam()
     await flushPromises()
 
     expect(vm.form.course_name).toBe('演算法')

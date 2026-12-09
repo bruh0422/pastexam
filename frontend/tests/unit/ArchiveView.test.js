@@ -157,6 +157,7 @@ const componentStubs = {
   AutoComplete: { template: slotDivTemplate },
   DatePicker: { template: slotDivTemplate },
   Divider: { template: '<div></div>' },
+  CourseMessageBoard: { template: '<div class="course-message-board-stub"></div>' },
 }
 
 describe('ArchiveView', () => {
@@ -343,7 +344,7 @@ describe('ArchiveView', () => {
     await vm.handleUploadSuccess()
     expect(listCoursesMock.mock.calls.length).toBeGreaterThanOrEqual(3)
 
-    expect(vm.getCategoryTag('大一課程')).toBe('大一')
+    expect(vm.getCategoryTag('大一上')).toBe('大一上')
     expect(vm.formatDownloadCount(0)).toBe('0')
     expect(vm.formatDownloadCount(12)).toBe('12')
 
@@ -638,6 +639,37 @@ describe('ArchiveView', () => {
       firstCourse.command()
       expect(sidebarInjected.value).toBe(false)
     }
+
+    // Material / non-PDF archive type helpers and extension-aware download filename
+    expect(wrapper.vm.archiveTypeConfig.material.name).toBe('教材')
+    getArchiveDownloadUrlMock.mockResolvedValueOnce({
+      data: { url: 'https://example.com/slides.pptx' },
+    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      blob: () => Promise.resolve(new Blob(['pptx'])),
+    })
+    let downloadedName = ''
+    const origCreateElement = document.createElement.bind(document)
+    const createElementSpy = vi.spyOn(document, 'createElement').mockImplementation((tag) => {
+      const el = origCreateElement(tag)
+      if (tag === 'a') {
+        el.click = () => {
+          downloadedName = el.download
+        }
+      }
+      return el
+    })
+    await wrapper.vm.downloadArchive({
+      id: 'a2',
+      year: '2025',
+      professor: 'Prof',
+      name: 'Week1',
+      fileExt: 'pptx',
+    })
+    expect(downloadedName).toBe('2025_Calculus I_Prof_Week1.pptx')
+    createElementSpy.mockRestore()
+    fetchSpy.mockRestore()
 
     wrapper.unmount()
   })

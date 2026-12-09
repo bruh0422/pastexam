@@ -1,0 +1,9 @@
+packages:
+  - frontend
+  - worker
+
+allowBuilds:
+  esbuild: true
+  workerd: true
+  '@firebase/util': false
+  protobufjs: false

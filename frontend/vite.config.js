@@ -43,11 +43,11 @@ export default defineConfig(({ mode }) => {
         siteHostname &&
         Sitemap({
           hostname: siteHostname,
-          dynamicRoutes: ['/archive', '/admin', '/login/callback'],
+          dynamicRoutes: ['/archive', '/admin'],
           changefreq: 'weekly',
           priority: 0.8,
           lastmod: new Date(),
-          exclude: ['/login/callback', '/admin'],
+          exclude: ['/admin'],
           readable: true,
         }),
       mode === 'production' &&

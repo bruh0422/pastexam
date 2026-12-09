@@ -222,7 +222,7 @@ describe('UploadArchiveDialog', () => {
     const wrapper = mountDialog()
     const vm = wrapper.vm
 
-    expect(vm.getCategoryName('freshman')).toBe('大一課程')
+    expect(vm.getCategoryName('freshman_fall')).toBe('大一上')
     expect(vm.getCategoryName('unknown')).toBe('unknown')
     expect(vm.getTypeName('final')).toBe('期末考')
     expect(vm.formatFileSize(0)).toBe('0 Bytes')
@@ -404,11 +404,11 @@ describe('UploadArchiveDialog', () => {
       const previous = { name: 'ok.pdf', size: 10, type: 'application/pdf' }
       vm.form.file = previous
 
-      const tooBig = { name: 'big.pdf', size: 12 * 1024 * 1024, type: 'application/pdf' }
+      const tooBig = { name: 'big.pdf', size: 26 * 1024 * 1024, type: 'application/pdf' }
       vm.onFileSelect({ originalEvent: { target: { files: [tooBig] } }, files: [] })
       await flushPromises()
       expect(toastAddMock).toHaveBeenCalledWith(
-        expect.objectContaining({ severity: 'warn', detail: '檔案超過 10MB 上限' })
+        expect.objectContaining({ severity: 'warn', detail: '檔案超過 25MB 上限' })
       )
       expect(vm.form.file).toEqual(previous)
 
@@ -416,7 +416,7 @@ describe('UploadArchiveDialog', () => {
       vm.onFileSelect({ originalEvent: { dataTransfer: { files: [docx] } }, files: [] })
       await flushPromises()
       expect(toastAddMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ detail: '僅接受 PDF 檔案' })
+        expect.objectContaining({ detail: '僅接受 PDF、PPT、PPTX 或 ZIP 檔案' })
       )
       expect(vm.form.file).toEqual(previous)
 
@@ -474,6 +474,32 @@ describe('UploadArchiveDialog', () => {
       expect(toastAddMock).toHaveBeenCalledWith(
         expect.objectContaining({ detail: '檔案不是有效的 PDF' })
       )
+      wrapper.unmount()
+    })
+
+    it('uploads PPTX material without PDF metadata stripping', async () => {
+      const wrapper = mountDialog()
+      const vm = wrapper.vm
+      await fillForm(vm)
+      vm.form.type = 'material'
+      vm.form.file = {
+        name: 'week01-slides.pptx',
+        size: 4096,
+        type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      }
+
+      expect(vm.getTypeName('material')).toBe('教材')
+      expect(vm.isSelectedFilePdf).toBe(false)
+
+      pdfLoadMock.mockClear()
+      archiveServiceMock.uploadArchive.mockClear()
+      await vm.handleUpload()
+      await flushPromises()
+
+      expect(pdfLoadMock).not.toHaveBeenCalled()
+      expect(archiveServiceMock.uploadArchive).toHaveBeenCalled()
+      const formData = archiveServiceMock.uploadArchive.mock.calls.at(-1)[0]
+      expect(formData.get('archive_type')).toBe('material')
       wrapper.unmount()
     })
   })

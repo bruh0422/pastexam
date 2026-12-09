@@ -201,23 +201,21 @@ const emit = defineEmits(['desktop-default-open-change'])
 
 const messages = ref([])
 const loading = ref(false)
-// True once the server has sent history, so an empty list means "no messages" rather than "not connected".
+// True once initial history has loaded, so an empty list means "no messages" rather than "not connected".
 const historyLoaded = ref(false)
-const connected = ref(false)
-const connecting = ref(false)
 const draft = ref('')
 
 const toast = inject('toast', null)
 const confirm = inject('confirm', null)
 
-let socket = null
-// Text of the last sent message, restored into the input if the server rejects it.
-let pendingContent = null
-let reconnectTimer = null
-let connectSeq = 0
+let pollTimer = null
+let requestSeq = 0
+const sending = ref(false)
 
 const currentUser = computed(() => getCurrentUser())
-const canSend = computed(() => props.enabled && connected.value && Boolean(currentUser.value))
+const canSend = computed(
+  () => props.enabled && historyLoaded.value && !sending.value && Boolean(currentUser.value)
+)
 const messagesRef = ref(null)
 
 const profile = ref({ nickname: '', name: '' })
@@ -228,10 +226,9 @@ const desktopDefaultOpen = ref(getBooleanPreference(DESKTOP_DEFAULT_OPEN_KEY, tr
 
 const MESSAGE_MAX_LENGTH = 200
 const MESSAGE_PREVIEW_LENGTH = 100
-const WS_RECONNECT_MAX_ATTEMPTS = 6
+const POLL_INTERVAL_MS = 5000
 
 const expandedById = ref({})
-const reconnectAttempts = ref(0)
 
 const nicknameHint = computed(() => {
   const trimmed = (nicknameDraft.value || '').trim()
@@ -290,176 +287,123 @@ function scrollToBottom() {
   el.scrollTop = el.scrollHeight
 }
 
-function closeSocket() {
-  if (reconnectTimer) {
-    clearTimeout(reconnectTimer)
-    reconnectTimer = null
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
   }
-  if (!socket) return
-  try {
-    socket.__manualClose = true
-    socket.close()
-  } catch {
-    // ignore
-  }
-  socket = null
-  connected.value = false
-  connecting.value = false
 }
 
-function scheduleReconnect() {
-  if (!props.enabled) return
-  if (!currentUser.value) return
-  if (reconnectTimer) return
-  if (reconnectAttempts.value >= WS_RECONNECT_MAX_ATTEMPTS) {
-    toast?.add?.({
-      severity: 'warn',
-      summary: '連線中斷',
-      detail: '討論區已斷線，請重新整理後再試',
-      life: 4000,
-    })
-    return
+function mergeMessages(list) {
+  const byId = new Map()
+  for (const item of list) {
+    if (item && item.id !== undefined) {
+      byId.set(item.id, item)
+    }
   }
-
-  reconnectAttempts.value += 1
-  const baseDelayMs = 500
-  const maxDelayMs = 10_000
-  const delay = Math.min(maxDelayMs, baseDelayMs * 2 ** (reconnectAttempts.value - 1))
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null
-    connect()
-  }, delay)
+  return Array.from(byId.values()).sort((a, b) => a.id - b.id)
 }
 
-async function connect() {
-  const seq = (connectSeq += 1)
-  closeSocket()
+async function loadMessages({ silent = false } = {}) {
+  const seq = (requestSeq += 1)
   if (!props.enabled) return
   const courseId = normalizeId(props.courseId)
   const archiveId = normalizeId(props.archiveId)
   if (!courseId || !archiveId) return
   if (!currentUser.value) return
 
-  connecting.value = true
-  connected.value = false
-  loading.value = true
-  historyLoaded.value = false
-
-  const ws = discussionService.openArchiveDiscussionWebSocket(courseId, archiveId)
-  if (!ws) {
-    loading.value = false
-    connecting.value = false
-    return
-  }
-  socket = ws
-
-  ws.onopen = () => {
-    if (seq !== connectSeq) return
-    connecting.value = false
-    connected.value = true
-    reconnectAttempts.value = 0
+  if (!silent) {
+    loading.value = true
+    historyLoaded.value = false
   }
 
-  ws.onmessage = async (event) => {
-    try {
-      if (seq !== connectSeq) return
-      const data = JSON.parse(event.data)
-      if (!data || typeof data !== 'object') return
-      if (data.type === 'history' && Array.isArray(data.messages)) {
-        messages.value = data.messages
-        historyLoaded.value = true
-        loading.value = false
-        await nextTick()
-        scrollToBottom()
-        return
-      }
-      if (data.type === 'error') {
-        if (pendingContent !== null && !draft.value) {
-          draft.value = pendingContent
-        }
-        pendingContent = null
-        toast?.add?.({
-          severity: 'error',
-          summary: '送出失敗',
-          detail: data.detail || '無法送出訊息，請稍後再試',
-          life: 3000,
-        })
-        return
-      }
-      if (data.type === 'message' && data.message) {
-        const incoming = data.message
-        if (messages.value.some((m) => m.id === incoming.id)) return
-        const user = currentUser.value
-        const preferredName = (profile.value.nickname || profile.value.name || '').trim()
-        const normalized =
-          user && preferredName && incoming.user_id === user.id
-            ? { ...incoming, user_name: preferredName }
-            : incoming
-        if (user && incoming.user_id === user.id) pendingContent = null
-
-        // Broadcasts from different backend workers can arrive out of order.
-        messages.value = [...messages.value, normalized].sort((a, b) => a.id - b.id)
-        await nextTick()
-        scrollToBottom()
-        return
-      }
-      if (data.type === 'delete' && data.message_id) {
-        messages.value = messages.value.filter((m) => m.id !== data.message_id)
-      }
-    } catch {
-      // ignore
-    } finally {
+  try {
+    const { data } = await discussionService.listArchiveMessages(courseId, archiveId, { limit: 50 })
+    if (seq !== requestSeq) return
+    const nextList = Array.isArray(data) ? mergeMessages(data) : []
+    const prevLastId = messages.value[messages.value.length - 1]?.id
+    const nextLastId = nextList[nextList.length - 1]?.id
+    messages.value = nextList
+    historyLoaded.value = true
+    if (!silent || (nextLastId && nextLastId !== prevLastId)) {
+      await nextTick()
+      scrollToBottom()
+    }
+  } catch (error) {
+    if (seq !== requestSeq) return
+    if (!silent) {
+      console.error('Failed to load discussion messages:', error)
+      historyLoaded.value = false
+    }
+  } finally {
+    if (seq === requestSeq && !silent) {
       loading.value = false
     }
   }
+}
 
-  ws.onerror = () => {
-    if (seq !== connectSeq) return
-    if (ws.__manualClose) return
-    connected.value = false
-    connecting.value = false
-    loading.value = false
-    scheduleReconnect()
-  }
+async function startDiscussion() {
+  stopPolling()
+  messages.value = []
+  historyLoaded.value = false
+  if (!props.enabled) return
+  const courseId = normalizeId(props.courseId)
+  const archiveId = normalizeId(props.archiveId)
+  if (!courseId || !archiveId || !currentUser.value) return
 
-  ws.onclose = (event) => {
-    if (seq !== connectSeq) return
-    if (ws.__manualClose) return
-    connected.value = false
-    connecting.value = false
-    loading.value = false
-    if (event?.code === 4401) return
-    scheduleReconnect()
-  }
+  await loadMessages({ silent: false })
+  if (!props.enabled) return
+  pollTimer = setInterval(() => {
+    void loadMessages({ silent: true })
+  }, POLL_INTERVAL_MS)
 }
 
 async function send() {
   const rawContent = String(draft.value ?? '')
-  if (!rawContent.trim()) return
-  if (!socket || socket.readyState !== WebSocket.OPEN) return
+  if (!rawContent.trim() || sending.value) return
+  const courseId = normalizeId(props.courseId)
+  const archiveId = normalizeId(props.archiveId)
+  if (!courseId || !archiveId) return
+
+  sending.value = true
+  draft.value = ''
 
   try {
-    socket.send(
-      JSON.stringify({
-        type: 'send',
-        content: rawContent,
-      })
-    )
+    const { data } = await discussionService.sendArchiveMessage(courseId, archiveId, rawContent)
     trackEvent(EVENTS.DISCUSSION_SEND_MESSAGE, {
-      courseId: normalizeId(props.courseId),
-      archiveId: normalizeId(props.archiveId),
+      courseId,
+      archiveId,
       length: rawContent.length,
     })
-    pendingContent = rawContent
-    draft.value = ''
-  } catch {
-    // ignore
+    if (data) {
+      const user = currentUser.value
+      const preferredName = (profile.value.nickname || profile.value.name || '').trim()
+      const normalized =
+        user && preferredName && data.user_id === user.id
+          ? { ...data, user_name: preferredName }
+          : data
+      messages.value = mergeMessages([...messages.value, normalized])
+      await nextTick()
+      scrollToBottom()
+    }
+  } catch (error) {
+    if (!draft.value) {
+      draft.value = rawContent
+    }
+    const detail = error?.response?.data?.detail
+    toast?.add?.({
+      severity: 'error',
+      summary: '送出失敗',
+      detail: typeof detail === 'string' && detail.trim() ? detail : '無法送出訊息，請稍後再試',
+      life: 3000,
+    })
+  } finally {
+    sending.value = false
   }
 }
 
 function reconnectNow() {
-  reconnectAttempts.value = 0
-  connect()
+  void startDiscussion()
 }
 
 function canDelete(msg) {
@@ -504,17 +448,17 @@ function confirmDelete(msg) {
 watch(
   () => [props.courseId, props.archiveId, props.enabled],
   () => {
-    connect()
+    void startDiscussion()
   }
 )
 
 onMounted(() => {
   loadMe()
-  connect()
+  void startDiscussion()
 })
 
 onBeforeUnmount(() => {
-  closeSocket()
+  stopPolling()
 })
 
 async function loadMe() {

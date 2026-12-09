@@ -105,6 +105,14 @@ describe('api client interceptors', () => {
     await expect(responseError(error)).rejects.toBe(error)
     expect(error.isInvalidCredentials).toBe(true)
     expect(toastAddMock).not.toHaveBeenCalled()
+
+    const googleError = {
+      response: { status: 401 },
+      config: { method: 'post', url: '/auth/google' },
+    }
+    await expect(responseError(googleError)).rejects.toBe(googleError)
+    expect(googleError.isInvalidCredentials).toBe(true)
+    expect(toastAddMock).not.toHaveBeenCalled()
   })
 
   it('handles general unauthorized responses', async () => {

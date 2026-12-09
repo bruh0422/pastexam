@@ -1,0 +1,7 @@
+# Local development secrets for `wrangler dev`
+# Copy this file to `.dev.vars` (which is gitignored) and fill in values.
+
+SECRET_KEY=dev-secret-key-change-in-production-at-least-32-chars
+DEFAULT_ADMIN_PASSWORD=admin123456
+FIREBASE_PROJECT_ID=your-firebase-project-id
+ALLOWED_EMAIL_DOMAINS=

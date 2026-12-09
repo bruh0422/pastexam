@@ -1,10 +1,28 @@
 .vscode
-.env*
-!.env.example
-
 .DS_Store
 
+# Dependencies
 node_modules/
+
+# Build & Wrangler artifacts
+.wrangler/
+dist/
+frontend/dist/
+worker/dist/
+coverage/
+
+# Environment & Secrets
+.env
+.env.*
+frontend/.env
+frontend/.env.*
+!.env.example
+!frontend/.env.example
+.dev.vars
+worker/.dev.vars
+!worker/.dev.vars.example
+
+# Misc
 backup/
 frontend/playwright/.auth
 *.temp

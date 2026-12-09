@@ -3,11 +3,11 @@ import { courseService } from '@/api/services/courses.js'
 import { archiveService } from '@/api/services/archives.js'
 import { notificationService } from '@/api/services/notifications.js'
 import { authService } from '@/api/services/auth.js'
-import { aiExamService } from '@/api/services/aiExam.js'
 import { memeService } from '@/api/services/meme.js'
 import { statisticsService } from '@/api/services/statistics.js'
 import { discussionService } from '@/api/services/discussion.js'
 import { userService } from '@/api/services/users.js'
+import { aiExamService } from '@/api/services/aiExam.js'
 import * as adminService from '@/api/services/admin.js'
 
 const getMock = vi.hoisted(() => vi.fn())
@@ -43,11 +43,29 @@ describe('API service wrappers', () => {
   })
 
   it('courseService proxies to API client', () => {
+    courseService.listCategories()
+    expect(getMock).toHaveBeenCalledWith('/courses/categories')
+
     courseService.listCourses()
     expect(getMock).toHaveBeenCalledWith('/courses')
 
     courseService.getCourseArchives('course-1')
     expect(getMock).toHaveBeenCalledWith('/courses/course-1/archives')
+
+    courseService.listCourseMessages('course-1')
+    expect(getMock).toHaveBeenCalledWith('/courses/course-1/messages')
+
+    courseService.createCourseMessage('course-1', { title: '筆記', content: '重點' })
+    expect(postMock).toHaveBeenCalledWith('/courses/course-1/messages', {
+      title: '筆記',
+      content: '重點',
+    })
+
+    courseService.updateCourseMessage('course-1', 5, { is_pinned: true })
+    expect(patchMock).toHaveBeenCalledWith('/courses/course-1/messages/5', { is_pinned: true })
+
+    courseService.deleteCourseMessage('course-1', 5)
+    expect(deleteMock).toHaveBeenCalledWith('/courses/course-1/messages/5')
 
     courseService.getAllCourses()
     expect(getMock).toHaveBeenCalledWith('/courses/admin/courses')
@@ -123,54 +141,32 @@ describe('API service wrappers', () => {
   })
 
   it('auth service proxies', async () => {
-    postMock.mockResolvedValueOnce({ data: { token: 'abc' } })
-    const data = await authService.localLogin('user', 'pass')
-    expect(postMock).toHaveBeenCalledWith('/auth/login', expect.any(FormData))
-    expect(data).toEqual({ token: 'abc' })
+    postMock.mockResolvedValueOnce({ data: { access_token: 'google-abc' } })
+    const googleData = await authService.googleLogin('id-token-123')
+    expect(postMock).toHaveBeenCalledWith('/auth/google', { id_token: 'id-token-123' })
+    expect(googleData).toEqual({ access_token: 'google-abc' })
+
+    postMock.mockResolvedValueOnce({ data: { access_token: 'abc' } })
+    const data = await authService.firebaseLogin('id-token-123')
+    expect(postMock).toHaveBeenCalledWith('/auth/firebase', { id_token: 'id-token-123' })
+    expect(data).toEqual({ access_token: 'abc' })
+
+    postMock.mockResolvedValueOnce({ data: { access_token: 'local-abc' } })
+    const localData = await authService.login('admin', 'secret123')
+    expect(postMock).toHaveBeenCalledWith(
+      '/auth/login',
+      expect.any(URLSearchParams),
+      expect.objectContaining({
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      })
+    )
+    const sentParams = postMock.mock.calls[2][1]
+    expect(sentParams.get('username')).toBe('admin')
+    expect(sentParams.get('password')).toBe('secret123')
+    expect(localData).toEqual({ access_token: 'local-abc' })
 
     authService.logout()
     expect(postMock).toHaveBeenCalledWith('/auth/logout')
-  })
-
-  it('ai exam service proxies', async () => {
-    const params = { archive_ids: ['a1'], prompt: 'test', temperature: 0.9 }
-    const taskId = 'task-1'
-    const originalWebSocket = globalThis.WebSocket
-    const webSocketMock = vi.fn(function WebSocket(url) {
-      return { url }
-    })
-    globalThis.WebSocket = webSocketMock
-
-    aiExamService.generateMockExam(params)
-    expect(postMock).toHaveBeenCalledWith('/ai-exam/generate', {
-      archive_ids: params.archive_ids,
-      prompt: params.prompt,
-      temperature: params.temperature,
-    })
-
-    aiExamService.generateMockExam({ archive_ids: ['a1'] })
-    expect(postMock).toHaveBeenLastCalledWith('/ai-exam/generate', {
-      archive_ids: ['a1'],
-      prompt: null,
-      temperature: null,
-    })
-
-    aiExamService.deleteTask(taskId)
-    expect(deleteMock).toHaveBeenCalledWith(`/ai-exam/task/${taskId}`)
-
-    const ws = aiExamService.openTaskStatusWebSocket(taskId)
-    expect(webSocketMock).toHaveBeenCalledWith(
-      expect.stringContaining(`/ai-exam/ws/task/${taskId}`)
-    )
-    expect(ws.url).toContain(`/ai-exam/ws/task/${taskId}`)
-
-    aiExamService.getApiKeyStatus()
-    expect(getMock).toHaveBeenCalledWith('/ai-exam/api-key')
-
-    aiExamService.updateApiKey('secret')
-    expect(putMock).toHaveBeenCalledWith('/ai-exam/api-key', { gemini_api_key: 'secret' })
-
-    globalThis.WebSocket = originalWebSocket
   })
 
   it('meme service proxies', () => {
@@ -194,22 +190,13 @@ describe('API service wrappers', () => {
       params: { limit: 50, before_id: undefined },
     })
 
+    discussionService.sendArchiveMessage('course-1', 'arch-1', 'hello')
+    expect(postMock).toHaveBeenCalledWith('/courses/course-1/archives/arch-1/discussion/messages', {
+      content: 'hello',
+    })
+
     discussionService.deleteArchiveMessage('course-1', 'arch-1', 123)
     expect(deleteMock).toHaveBeenCalledWith('/courses/course-1/archives/arch-1/discussion/123')
-
-    const originalWebSocket = globalThis.WebSocket
-    const webSocketMock = vi.fn(function WebSocket(url) {
-      return { url }
-    })
-    globalThis.WebSocket = webSocketMock
-
-    const ws = discussionService.openArchiveDiscussionWebSocket('course-1', 'arch-1')
-    expect(webSocketMock).toHaveBeenCalledWith(
-      expect.stringContaining('/courses/course-1/archives/arch-1/discussion/ws')
-    )
-    expect(ws.url).toContain('/courses/course-1/archives/arch-1/discussion/ws')
-
-    globalThis.WebSocket = originalWebSocket
   })
 
   it('user service proxies', () => {
@@ -218,6 +205,31 @@ describe('API service wrappers', () => {
 
     userService.updateMyNickname('Nick')
     expect(patchMock).toHaveBeenCalledWith('/users/me/nickname', { nickname: 'Nick' })
+  })
+
+  it('aiExam service proxies', () => {
+    aiExamService.getModels()
+    expect(getMock).toHaveBeenCalledWith('/ai-exam/models')
+
+    aiExamService.generateMockExam({ archive_ids: [1, 2], model: 'gemini-2.5-pro' })
+    expect(postMock).toHaveBeenCalledWith('/ai-exam/generate', {
+      archive_ids: [1, 2],
+      model: 'gemini-2.5-pro',
+      prompt: null,
+      temperature: null,
+    })
+
+    aiExamService.getTaskStatus('task-1')
+    expect(getMock).toHaveBeenCalledWith('/ai-exam/task/task-1')
+
+    aiExamService.deleteTask('task-1')
+    expect(deleteMock).toHaveBeenCalledWith('/ai-exam/task/task-1')
+
+    aiExamService.getApiKeyStatus()
+    expect(getMock).toHaveBeenCalledWith('/ai-exam/api-key')
+
+    aiExamService.updateApiKey('key-123')
+    expect(putMock).toHaveBeenCalledWith('/ai-exam/api-key', { gemini_api_key: 'key-123' })
   })
 
   it('admin service exports call API client', () => {
@@ -246,5 +258,27 @@ describe('API service wrappers', () => {
 
     adminService.deleteUser(2)
     expect(deleteMock).toHaveBeenCalledWith('/users/admin/users/2')
+
+    adminService.getCategories()
+    expect(getMock).toHaveBeenCalledWith('/courses/admin/categories')
+
+    adminService.createCategory({ key: 'slides', name: 'Slides' })
+    expect(postMock).toHaveBeenCalledWith('/courses/admin/categories', {
+      key: 'slides',
+      name: 'Slides',
+    })
+
+    adminService.updateCategory('slides', { name: 'Course Slides' })
+    expect(putMock).toHaveBeenCalledWith('/courses/admin/categories/slides', {
+      name: 'Course Slides',
+    })
+
+    adminService.deleteCategory('slides')
+    expect(deleteMock).toHaveBeenCalledWith('/courses/admin/categories/slides')
+
+    adminService.reorderCategories(['general', 'freshman'])
+    expect(putMock).toHaveBeenCalledWith('/courses/admin/categories/reorder', {
+      keys: ['general', 'freshman'],
+    })
   })
 })

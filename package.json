@@ -1,8 +1,17 @@
 {
-	"devDependencies": {
-		"@semantic-release/commit-analyzer": "^13.0.1",
-		"@semantic-release/github": "^12.0.11",
-		"@semantic-release/release-notes-generator": "^14.1.1",
-		"semantic-release": "^25.0.9"
-	}
+  "name": "pastexam",
+  "private": true,
+  "scripts": {
+    "dev": "wrangler dev",
+    "dev:frontend": "pnpm --filter frontend dev",
+    "build": "pnpm --filter frontend build",
+    "deploy": "pnpm run build && wrangler deploy",
+    "typecheck": "pnpm --filter pastexam-worker typecheck",
+    "test": "pnpm --filter frontend exec vitest run && pnpm --filter pastexam-worker test",
+    "db:migrate:local": "wrangler d1 migrations apply cse-pastexam --local",
+    "db:migrate:remote": "wrangler d1 migrations apply cse-pastexam --remote"
+  },
+  "devDependencies": {
+    "wrangler": "^4.4.0"
+  }
 }

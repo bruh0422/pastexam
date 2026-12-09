@@ -28,13 +28,23 @@
                     class="w-full md:w-14rem"
                   />
                 </div>
-                <Button
-                  label="新增課程"
-                  icon="pi pi-plus"
-                  severity="success"
-                  @click="openCreateDialog"
-                  class="w-full md:w-auto"
-                />
+                <div class="flex flex-column md:flex-row gap-2 w-full md:w-auto">
+                  <Button
+                    label="管理類別"
+                    icon="pi pi-tags"
+                    severity="secondary"
+                    outlined
+                    @click="openCategoryManager"
+                    class="w-full md:w-auto"
+                  />
+                  <Button
+                    label="新增課程"
+                    icon="pi pi-plus"
+                    severity="success"
+                    @click="openCreateDialog"
+                    class="w-full md:w-auto"
+                  />
+                </div>
               </div>
 
               <div v-if="coursesLoading" class="flex justify-content-center mt-4">
@@ -555,6 +565,147 @@
           />
         </div>
       </Dialog>
+
+      <Dialog
+        :visible="showCategoryManagerDialog"
+        @update:visible="showCategoryManagerDialog = $event"
+        :modal="true"
+        :draggable="false"
+        header="管理課程類別"
+        :style="{ width: '760px', maxWidth: '95vw' }"
+        :autoFocus="false"
+      >
+        <div class="flex justify-content-between align-items-center mb-3 gap-2">
+          <span class="text-sm" style="color: var(--text-secondary)">
+            可拖曳左側圖示調整顯示順序，或新增／編輯課程分類（例如：大一上、大一下、碩班課、選修課）
+          </span>
+          <Button
+            label="新增類別"
+            icon="pi pi-plus"
+            severity="success"
+            size="small"
+            @click="openCreateCategoryDialog"
+          />
+        </div>
+
+        <DataTable
+          :value="categories"
+          :loading="categoriesLoading || categoriesReordering"
+          dataKey="key"
+          @row-reorder="onCategoryRowReorder"
+          tableStyle="min-width: 34rem"
+        >
+          <Column rowReorder headerStyle="width: 3rem" :reorderableColumn="false" />
+          <Column field="sort_order" header="排序" style="width: 4rem" />
+          <Column field="name" header="類別名稱" />
+          <Column header="標籤預覽" style="width: 7rem">
+            <template #body="{ data }">
+              <Tag :severity="data.severity || 'secondary'">{{ data.tag }}</Tag>
+            </template>
+          </Column>
+          <Column field="key" header="識別碼" />
+          <Column header="操作" style="width: 10rem">
+            <template #body="{ data }">
+              <div class="flex gap-2">
+                <Button
+                  icon="pi pi-pencil"
+                  severity="warning"
+                  size="small"
+                  @click="openEditCategoryDialog(data)"
+                  aria-label="編輯類別"
+                />
+                <Button
+                  icon="pi pi-trash"
+                  severity="danger"
+                  size="small"
+                  @click="confirmDeleteCategory(data)"
+                  aria-label="刪除類別"
+                />
+              </div>
+            </template>
+          </Column>
+        </DataTable>
+      </Dialog>
+
+      <Dialog
+        :visible="showCategoryFormDialog"
+        @update:visible="showCategoryFormDialog = $event"
+        :modal="true"
+        :draggable="false"
+        :closeOnEscape="false"
+        :header="editingCategory ? '編輯課程類別' : '新增課程類別'"
+        :style="{ width: '450px', maxWidth: '90vw' }"
+        :autoFocus="false"
+      >
+        <div class="flex flex-column gap-4">
+          <div class="flex flex-column gap-2">
+            <label>類別名稱</label>
+            <InputText
+              v-model="categoryForm.name"
+              placeholder="例如：大一上、選修課"
+              class="w-full"
+              :class="{ 'p-invalid': categoryFormErrors.name }"
+            />
+            <small v-if="categoryFormErrors.name" class="p-error">
+              {{ categoryFormErrors.name }}
+            </small>
+          </div>
+
+          <div class="flex flex-column gap-2">
+            <label>簡稱標籤</label>
+            <InputText
+              v-model="categoryForm.tag"
+              placeholder="例如：大一上（留空則與類別名稱相同）"
+              class="w-full"
+            />
+          </div>
+
+          <div v-if="!editingCategory" class="flex flex-column gap-2">
+            <label>識別碼（選填，英文小寫）</label>
+            <InputText
+              v-model="categoryForm.key"
+              placeholder="例如：freshman_fall（留空自動產生）"
+              class="w-full"
+              :class="{ 'p-invalid': categoryFormErrors.key }"
+            />
+            <small v-if="categoryFormErrors.key" class="p-error">
+              {{ categoryFormErrors.key }}
+            </small>
+          </div>
+
+          <div class="flex flex-column gap-2">
+            <label>標籤顏色</label>
+            <Select
+              v-model="categoryForm.severity"
+              :options="categorySeverityOptions"
+              optionLabel="label"
+              optionValue="value"
+              class="w-full"
+            />
+          </div>
+
+          <div class="flex flex-column gap-2">
+            <label>排序（數字越小越前面）</label>
+            <InputText v-model="categoryForm.sort_order" type="number" class="w-full" />
+          </div>
+        </div>
+
+        <div class="flex pt-6 justify-end gap-2.5">
+          <Button
+            label="取消"
+            icon="pi pi-times"
+            severity="secondary"
+            @click="closeCategoryFormDialog"
+          />
+          <Button
+            :label="editingCategory ? '更新' : '新增'"
+            :icon="editingCategory ? 'pi pi-check' : 'pi pi-plus'"
+            severity="success"
+            @click="saveCategory"
+            :loading="categorySaveLoading"
+          />
+        </div>
+      </Dialog>
     </div>
   </div>
 </template>
@@ -571,6 +722,11 @@ import { getCurrentUser } from '../utils/auth'
 import { isUnauthorizedError } from '../utils/http'
 import { formatRelativeTime } from '../utils/time'
 import {
+  getCategories,
+  createCategory,
+  updateCategory,
+  deleteCategory,
+  reorderCategories,
   getCourses,
   createCourse,
   updateCourse,
@@ -582,6 +738,7 @@ import {
   restoreUser,
   notificationService,
 } from '../api'
+import { useCourseCategories } from '../utils/useCourseCategories'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { STORAGE_KEYS, getLocalItem, setLocalItem } from '../utils/storage'
 
@@ -686,14 +843,31 @@ const getInitialTab = () => {
 
 const currentTab = ref(getInitialTab())
 
-const categoryOptions = [
-  { name: '大一課程', value: 'freshman' },
-  { name: '大二課程', value: 'sophomore' },
-  { name: '大三課程', value: 'junior' },
-  { name: '大四課程', value: 'senior' },
-  { name: '研究所課程', value: 'graduate' },
-  { name: '跨領域課程', value: 'interdisciplinary' },
-  { name: '通識課程', value: 'general' },
+const { categories, categoryOptions, setCategories, getCategoryName, getCategorySeverity } =
+  useCourseCategories()
+
+const showCategoryManagerDialog = ref(false)
+const categoriesLoading = ref(false)
+const categoriesReordering = ref(false)
+const showCategoryFormDialog = ref(false)
+const editingCategory = ref(null)
+const categorySaveLoading = ref(false)
+const categoryForm = ref({
+  key: '',
+  name: '',
+  tag: '',
+  severity: 'secondary',
+  sort_order: '1',
+})
+const categoryFormErrors = ref({})
+
+const categorySeverityOptions = [
+  { label: '藍（info）', value: 'info' },
+  { label: '綠（success）', value: 'success' },
+  { label: '黃（warning）', value: 'warning' },
+  { label: '紅（danger）', value: 'danger' },
+  { label: '對比（contrast）', value: 'contrast' },
+  { label: '灰（secondary）', value: 'secondary' },
 ]
 
 const userTypeFilterOptions = [
@@ -706,31 +880,6 @@ const userStatusFilterOptions = [
   { name: '已停權', value: 'suspended' },
   { name: '全部', value: 'all' },
 ]
-
-const getCategoryName = (category) => {
-  const categoryMap = {
-    freshman: '大一課程',
-    sophomore: '大二課程',
-    junior: '大三課程',
-    senior: '大四課程',
-    graduate: '研究所課程',
-    interdisciplinary: '跨領域課程',
-    general: '通識課程',
-  }
-  return categoryMap[category] || category
-}
-
-const getCategorySeverity = (category) => {
-  const severityMap = {
-    freshman: 'info',
-    sophomore: 'success',
-    junior: 'warning',
-    senior: 'danger',
-    graduate: 'contrast',
-    interdisciplinary: 'secondary',
-  }
-  return severityMap[category] || 'secondary'
-}
 
 const getNotificationSeverity = (severity) => {
   const map = {
@@ -841,10 +990,182 @@ const filteredNotifications = computed(() => {
   })
 })
 
+const loadCategories = async () => {
+  if (typeof getCategories !== 'function') return
+  categoriesLoading.value = true
+  try {
+    const response = await getCategories()
+    if (Array.isArray(response?.data)) {
+      setCategories(response.data)
+    }
+  } catch (error) {
+    console.error('載入課程類別失敗:', error)
+  } finally {
+    categoriesLoading.value = false
+  }
+}
+
+const openCategoryManager = async () => {
+  showCategoryManagerDialog.value = true
+  await loadCategories()
+}
+
+const onCategoryRowReorder = async (event) => {
+  const reordered = Array.isArray(event?.value) ? event.value : null
+  if (!reordered || reordered.length === 0) return
+
+  const previous = [...categories.value]
+  setCategories(
+    reordered.map((category, index) => ({
+      ...category,
+      sort_order: index + 1,
+    }))
+  )
+
+  if (typeof reorderCategories !== 'function') return
+  categoriesReordering.value = true
+  try {
+    const response = await reorderCategories(reordered.map((category) => category.key))
+    if (Array.isArray(response?.data)) {
+      setCategories(response.data)
+    }
+    toast.add({
+      severity: 'success',
+      summary: '成功',
+      detail: '課程類別排序已更新',
+      life: 2000,
+    })
+  } catch (error) {
+    console.error('更新課程類別排序失敗:', error)
+    setCategories(previous)
+    if (isUnauthorizedError(error)) return
+    toast.add({
+      severity: 'error',
+      summary: '錯誤',
+      detail: '課程類別排序更新失敗',
+      life: 3000,
+    })
+  } finally {
+    categoriesReordering.value = false
+  }
+}
+
+const openCreateCategoryDialog = () => {
+  editingCategory.value = null
+  const nextOrder =
+    categories.value.reduce((max, c) => Math.max(max, Number(c.sort_order) || 0), 0) + 1
+  categoryForm.value = {
+    key: '',
+    name: '',
+    tag: '',
+    severity: 'secondary',
+    sort_order: String(nextOrder),
+  }
+  categoryFormErrors.value = {}
+  showCategoryFormDialog.value = true
+}
+
+const openEditCategoryDialog = (category) => {
+  editingCategory.value = category
+  categoryForm.value = {
+    key: category.key,
+    name: category.name,
+    tag: category.tag,
+    severity: category.severity || 'secondary',
+    sort_order: String(category.sort_order ?? 0),
+  }
+  categoryFormErrors.value = {}
+  showCategoryFormDialog.value = true
+}
+
+const closeCategoryFormDialog = () => {
+  showCategoryFormDialog.value = false
+  editingCategory.value = null
+  categoryFormErrors.value = {}
+}
+
+const saveCategory = async () => {
+  const errors = {}
+  const cleanName = (categoryForm.value.name || '').trim()
+  const cleanKey = (categoryForm.value.key || '').trim().toLowerCase()
+  if (!cleanName) errors.name = '請輸入類別名稱'
+  if (!editingCategory.value && cleanKey && !/^[a-z0-9][a-z0-9_-]{0,39}$/.test(cleanKey)) {
+    errors.key = '識別碼僅限小寫英文、數字、底線與連字號'
+  }
+  categoryFormErrors.value = errors
+  if (Object.keys(errors).length > 0) return
+
+  categorySaveLoading.value = true
+  try {
+    const payload = {
+      name: cleanName,
+      tag: (categoryForm.value.tag || '').trim() || cleanName,
+      severity: categoryForm.value.severity || 'secondary',
+      sort_order: Number(categoryForm.value.sort_order) || 0,
+    }
+    if (editingCategory.value) {
+      await updateCategory(editingCategory.value.key, payload)
+      toast.add({ severity: 'success', summary: '成功', detail: '課程類別更新成功', life: 3000 })
+    } else {
+      if (cleanKey) payload.key = cleanKey
+      await createCategory(payload)
+      toast.add({ severity: 'success', summary: '成功', detail: '課程類別新增成功', life: 3000 })
+    }
+    closeCategoryFormDialog()
+    await loadCategories()
+  } catch (error) {
+    console.error('儲存課程類別失敗:', error)
+    if (isUnauthorizedError(error)) return
+    const detail = error?.response?.data?.detail
+    toast.add({
+      severity: 'error',
+      summary: '錯誤',
+      detail:
+        typeof detail === 'string' && detail.includes('exists')
+          ? '類別名稱或識別碼已存在'
+          : '儲存課程類別失敗',
+      life: 3000,
+    })
+  } finally {
+    categorySaveLoading.value = false
+  }
+}
+
+const confirmDeleteCategory = (category) => {
+  confirm.require({
+    message: `確定要刪除課程類別「${category.name}」嗎？`,
+    header: '刪除確認',
+    icon: 'pi pi-exclamation-triangle',
+    rejectClass: 'p-button-secondary p-button-outlined',
+    acceptClass: 'p-button-danger',
+    rejectLabel: '取消',
+    acceptLabel: '刪除',
+    accept: async () => {
+      try {
+        await deleteCategory(category.key)
+        toast.add({ severity: 'success', summary: '成功', detail: '課程類別刪除成功', life: 3000 })
+        await loadCategories()
+      } catch (error) {
+        console.error('刪除課程類別失敗:', error)
+        if (isUnauthorizedError(error)) return
+        const detail = error?.response?.data?.detail || ''
+        toast.add({
+          severity: 'error',
+          summary: '無法刪除',
+          detail: detail.includes('still has courses')
+            ? '此類別底下仍有課程，請先移除或轉移課程'
+            : '刪除課程類別失敗',
+          life: 4000,
+        })
+      }
+    },
+  })
+}
+
 const loadCourses = async () => {
   coursesLoading.value = true
   try {
-    const response = await getCourses()
+    const [response] = await Promise.all([getCourses(), loadCategories()])
     courses.value = response.data
   } catch (error) {
     console.error('載入課程失敗:', error)
