@@ -52,7 +52,7 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 PRUNED_EXAM_DIR_RE = re.compile(
     r"^(?:hw\d*|homework|作業|上課ppt|.*onlyppt.*|上課簡報|簡報|ppt|slides?|"
     r"課本|textbook|講義|教材|題目|練習|project|final\s*project|課程內容|"
-    r"code|測資|課本習題.*|實驗|實驗課|實習\d+.*|\.vscode|output|rewriting|study_debug)$",
+    r"code|測資|.*課本習題.*|實驗|實驗課|c程實驗\d+|實習\d+.*|\.vscode|output|rewriting|study_debug)$",
     re.IGNORECASE,
 )
 
@@ -88,15 +88,16 @@ NON_EXAM_EXTS = {
 STUDENT_FILE_RE = re.compile(r"b\d{9}", re.IGNORECASE)
 COPY_SUFFIX_RE = re.compile(r"(?:\.(?:cpp|h|c)\s*)?的副本$", re.IGNORECASE)
 MATERIAL_NAME_RE = re.compile(
-    r"(?:^(?:ch\d+|introchap|introee|power|compiler|\d+_[a-z0-9_]+_stdwm)"
-    r"|outline|savitch|grimaldi|discrete_and_combinatorial|solutions?-?manual"
+    r"(?:^(?:ch\d+|introchap|introee|power|compiler|\d+[a-z]?_[a-z0-9_]+_stdwm)"
+    r"|outline|syllabus|savitch|grimaldi|discrete_and_combinatorial|solutions?-?manual"
     r"|all\s*formula|formula|筆記|重點題目|abs(?:olue|olute)[_-]?c)",
     re.IGNORECASE,
 )
 DATA_TXT_RE = re.compile(
     r"^(?:\d+|input\d*|answer|trueanswer|myanswer|result|sorted|test|date|phone|"
     r"gcd|stack|student|students|courses|coordinate|exercise\d*|.*_grade|"
-    r"q\d+|makefile.*|merge|seq\d+.*|explain|books|hello|output.*)$",
+    r"q\d+|makefile.*|merge|seq\d+.*|explain|books|hello|output.*|"
+    r"ch\d+.*|data(?:\b|_).*|t\d+|ans_.*|.*_data|.*_list)$",
     re.IGNORECASE,
 )
 SKIP_GDOC_RE = re.compile(
@@ -105,16 +106,22 @@ SKIP_GDOC_RE = re.compile(
 )
 
 TYPE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("final", re.compile(r"(?:期末|final|\bfin(?:\d|\b))", re.IGNORECASE)),
+    ("final", re.compile(r"(?:期末|final|(?<![a-z])fin(?:\d|(?![a-z])))", re.IGNORECASE)),
     (
         "midterm",
-        re.compile(r"(?:期中|midterm|\bmid(?:[-_\s]?\d|term)?|\bexam\s*[123]\b)", re.IGNORECASE),
+        re.compile(
+            r"(?:期中|midterm|(?<![a-z])mid(?:[-_\s]?\d|term|(?![a-z]))|(?<![a-z])exam\s*[123](?![a-z]))",
+            re.IGNORECASE,
+        ),
     ),
     ("quiz", re.compile(r"(?:小考|quiz|雙[週周]測驗|隨堂考)", re.IGNORECASE)),
-    ("homework", re.compile(r"(?:作業|homework|\bhw\d*\b)", re.IGNORECASE)),
+    ("homework", re.compile(r"(?:作業|homework|(?<![a-z])hw\d*(?![a-z]))", re.IGNORECASE)),
 ]
 
-ANSWER_RE = re.compile(r"(?:詳解|解答|答案|\bans\b|\bsol(?:ution)?\b|_sol)", re.IGNORECASE)
+ANSWER_RE = re.compile(
+    r"(?:詳解|解答|答案|(?<![a-z])ans(?![a-z])|(?<![a-z])sol(?:ution)?(?![a-z]))",
+    re.IGNORECASE,
+)
 EXPLICIT_YEAR_RE = re.compile(r"(?<!\d)(20[0-2]\d|1[01]\d|9\d)(?!\d)")
 COMPACT_YY_RE = re.compile(r"(?<![a-z])(?:mid|fin|quiz)(\d{2})(?:\d{2})(?!\d)", re.IGNORECASE)
 
@@ -261,7 +268,7 @@ def build_display_name(
         "material": "教材",
         "other": "考卷",
     }
-    clean_stem = normalize_text(raw_stem)
+    clean_stem = re.sub(r"\s*\(\d+\)$", "", normalize_text(raw_stem)).strip()
     if not is_image_bundle and clean_stem:
         if re.fullmatch(r"\d+(?:-\d+)?", clean_stem):
             return f"{clean_stem} {type_label_map.get(archive_type, '考卷')}"
@@ -315,6 +322,73 @@ def read_gdoc_id(path: Path) -> str | None:
         return None
 
 
+def dedup_and_append_items(
+    raw_items: list[dict[str, Any]], skipped: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Deduplicate per-(category, subject) without hashing unique-sized remote files."""
+    by_bucket: dict[tuple[str, str, str, Any], list[dict[str, Any]]] = defaultdict(list)
+    for item in raw_items:
+        action = item["action"]
+        if action == "upload_file":
+            sig: Any = item["size_bytes"]
+        elif action == "merge_images_pdf":
+            sig = tuple(item.get("_image_sizes") or ())
+        elif action == "export_gdoc_pdf":
+            sig = item["gdoc_id"]
+        else:
+            sig = item.get("sha256")
+        by_bucket[(item["category"], item["subject"], action, sig)].append(item)
+
+    result: list[dict[str, Any]] = []
+    seen_digests: set[tuple[str, str, str, str]] = set()
+    for item in raw_items:
+        item.pop("_image_sizes", None)
+        action = item["action"]
+        sig_key = (
+            item["category"],
+            item["subject"],
+            action,
+            item["size_bytes"]
+            if action == "upload_file"
+            else tuple(Path(p).stat().st_size for p in item.get("source_paths", []))
+            if action == "merge_images_pdf"
+            else item.get("gdoc_id")
+            if action == "export_gdoc_pdf"
+            else item.get("sha256"),
+        )
+        siblings = by_bucket[sig_key]
+        if len(siblings) == 1:
+            result.append(item)
+            continue
+
+        if action == "upload_file":
+            digest = sha256_file(Path(item["source_path"]))
+        elif action == "merge_images_pdf":
+            digest = hashlib.sha256(
+                "|".join(sha256_file(Path(p)) for p in item["source_paths"]).encode("utf-8")
+            ).hexdigest()
+        else:
+            digest = str(sig_key[3])
+
+        dedup_key = (item["category"], item["subject"], action, digest)
+        if dedup_key in seen_digests:
+            skipped.append(
+                {
+                    "category": item["category"],
+                    "subject": item["subject"],
+                    "path": item["relative_path"],
+                    "reason": "duplicate_image_bundle"
+                    if action == "merge_images_pdf"
+                    else "duplicate_content",
+                }
+            )
+            continue
+        seen_digests.add(dedup_key)
+        item["sha256"] = digest
+        result.append(item)
+    return result
+
+
 def scan_drive_root(
     root: Path,
     categories: set[str] | None = None,
@@ -325,9 +399,8 @@ def scan_drive_root(
     if not root.exists():
         raise FileNotFoundError(f"Drive root not found: {root}")
 
-    items: list[dict[str, Any]] = []
+    raw_items: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
-    seen_hashes: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
 
     for cat_dir in sorted(root.iterdir(), key=lambda p: natural_sort_key(p.name)):
         if not cat_dir.is_dir():
@@ -345,14 +418,17 @@ def scan_drive_root(
             if course_filter and course_filter not in subject:
                 continue
 
-            # Walk course directory iteratively with pruning
+            print(f"Scanning [{category_key}] {subject}...", flush=True)
             stack: list[Path] = [course_dir]
             dir_buckets: list[tuple[list[str], list[Path]]] = []
             while stack:
                 current_dir = stack.pop()
                 rel_parts = list(current_dir.relative_to(course_dir).parts)
                 try:
-                    entries = sorted(current_dir.iterdir(), key=lambda p: natural_sort_key(p.name))
+                    entries = sorted(
+                        current_dir.iterdir(),
+                        key=lambda p: (bool(re.search(r"\s*\(\d+\)$", p.stem)), natural_sort_key(p.name)),
+                    )
                 except OSError as exc:
                     skipped.append(
                         {"category": category_key, "subject": subject, "path": str(current_dir), "reason": str(exc)}
@@ -406,7 +482,10 @@ def scan_drive_root(
                         continue
 
                     ext = f.suffix.lower()
-                    mtime_year = datetime.fromtimestamp(f.stat().st_mtime).year
+                    stat = f.stat()
+                    mtime_year = datetime.fromtimestamp(stat.st_mtime).year
+                    rel_str = str(f.relative_to(root))
+                    path_id = hashlib.sha256(rel_str.encode("utf-8")).hexdigest()[:16]
 
                     if ext in IMAGE_EXTS:
                         image_files.append(f)
@@ -416,18 +495,7 @@ def scan_drive_root(
                         content = resolve_txt_note_content(f)
                         title = normalize_text(f.stem)[:80] or None
                         digest = hashlib.sha256(f"{title or ''}\n{content}".encode("utf-8")).hexdigest()
-                        if digest in seen_hashes[(category_key, subject)]:
-                            skipped.append(
-                                {
-                                    "category": category_key,
-                                    "subject": subject,
-                                    "path": str(f.relative_to(root)),
-                                    "reason": "duplicate_content",
-                                }
-                            )
-                            continue
-                        seen_hashes[(category_key, subject)][digest] = str(f.relative_to(root))
-                        items.append(
+                        raw_items.append(
                             {
                                 "id": f"msg:{digest[:16]}:{category_key}:{subject}",
                                 "action": "course_message",
@@ -436,7 +504,7 @@ def scan_drive_root(
                                 "title": title,
                                 "content": content,
                                 "source_path": str(f),
-                                "relative_path": str(f.relative_to(root)),
+                                "relative_path": rel_str,
                                 "sha256": digest,
                             }
                         )
@@ -448,7 +516,7 @@ def scan_drive_root(
                                 {
                                     "category": category_key,
                                     "subject": subject,
-                                    "path": str(f.relative_to(root)),
+                                    "path": rel_str,
                                     "reason": "gdoc_has_pdf_sibling",
                                 }
                             )
@@ -459,7 +527,7 @@ def scan_drive_root(
                                 {
                                     "category": category_key,
                                     "subject": subject,
-                                    "path": str(f.relative_to(root)),
+                                    "path": rel_str,
                                     "reason": "gdoc_missing_doc_id",
                                 }
                             )
@@ -470,7 +538,7 @@ def scan_drive_root(
                                 {
                                     "category": category_key,
                                     "subject": subject,
-                                    "path": str(f.relative_to(root)),
+                                    "path": rel_str,
                                     "reason": "homework_excluded",
                                 }
                             )
@@ -478,19 +546,7 @@ def scan_drive_root(
                         year = infer_academic_year(rel_parts, f.stem, mtime_year)
                         has_answers = infer_has_answers(rel_parts, f.stem)
                         display_name = build_display_name(f.stem, rel_parts, archive_type)
-                        key_hash = hashlib.sha256(f"gdoc:{doc_id}".encode("utf-8")).hexdigest()
-                        if key_hash in seen_hashes[(category_key, subject)]:
-                            skipped.append(
-                                {
-                                    "category": category_key,
-                                    "subject": subject,
-                                    "path": str(f.relative_to(root)),
-                                    "reason": "duplicate_gdoc",
-                                }
-                            )
-                            continue
-                        seen_hashes[(category_key, subject)][key_hash] = str(f.relative_to(root))
-                        items.append(
+                        raw_items.append(
                             {
                                 "id": f"gdoc:{doc_id}",
                                 "action": "export_gdoc_pdf",
@@ -504,9 +560,8 @@ def scan_drive_root(
                                 "filename": display_name,
                                 "upload_ext": "pdf",
                                 "source_path": str(f),
-                                "relative_path": str(f.relative_to(root)),
-                                "size_bytes": f.stat().st_size,
-                                "sha256": key_hash,
+                                "relative_path": rel_str,
+                                "size_bytes": stat.st_size,
                             }
                         )
                         continue
@@ -518,19 +573,19 @@ def scan_drive_root(
                             {
                                 "category": category_key,
                                 "subject": subject,
-                                "path": str(f.relative_to(root)),
+                                "path": rel_str,
                                 "reason": f"unsupported_upload_ext:{upload_ext}",
                             }
                         )
                         continue
 
-                    size = f.stat().st_size
+                    size = stat.st_size
                     if size == 0:
                         skipped.append(
                             {
                                 "category": category_key,
                                 "subject": subject,
-                                "path": str(f.relative_to(root)),
+                                "path": rel_str,
                                 "reason": "empty_file",
                             }
                         )
@@ -540,7 +595,7 @@ def scan_drive_root(
                             {
                                 "category": category_key,
                                 "subject": subject,
-                                "path": str(f.relative_to(root)),
+                                "path": rel_str,
                                 "reason": f"exceeds_25mb:{size}",
                             }
                         )
@@ -552,31 +607,18 @@ def scan_drive_root(
                             {
                                 "category": category_key,
                                 "subject": subject,
-                                "path": str(f.relative_to(root)),
+                                "path": rel_str,
                                 "reason": "homework_excluded",
                             }
                         )
                         continue
 
-                    digest = sha256_file(f)
-                    if digest in seen_hashes[(category_key, subject)]:
-                        skipped.append(
-                            {
-                                "category": category_key,
-                                "subject": subject,
-                                "path": str(f.relative_to(root)),
-                                "reason": "duplicate_content",
-                            }
-                        )
-                        continue
-                    seen_hashes[(category_key, subject)][digest] = str(f.relative_to(root))
-
                     year = infer_academic_year(rel_parts, f.stem, mtime_year)
                     has_answers = infer_has_answers(rel_parts, f.stem)
                     display_name = build_display_name(f.stem, rel_parts, archive_type)
-                    items.append(
+                    raw_items.append(
                         {
-                            "id": f"file:{digest[:16]}:{category_key}:{subject}",
+                            "id": f"file:{path_id}:{category_key}:{subject}",
                             "action": "upload_file",
                             "category": category_key,
                             "subject": subject,
@@ -587,9 +629,8 @@ def scan_drive_root(
                             "filename": display_name,
                             "upload_ext": upload_ext,
                             "source_path": str(f),
-                            "relative_path": str(f.relative_to(root)),
+                            "relative_path": rel_str,
                             "size_bytes": size,
-                            "sha256": digest,
                         }
                     )
 
@@ -608,22 +649,10 @@ def scan_drive_root(
 
                     for group_label, group_imgs in sorted(groups.items()):
                         ordered = sorted(group_imgs, key=lambda p: natural_sort_key(p.name))
-                        combined_hash = hashlib.sha256(
-                            "|".join(sha256_file(p) for p in ordered).encode("utf-8")
-                        ).hexdigest()
-                        if combined_hash in seen_hashes[(category_key, subject)]:
-                            skipped.append(
-                                {
-                                    "category": category_key,
-                                    "subject": subject,
-                                    "path": str(ordered[0].parent.relative_to(root)),
-                                    "reason": "duplicate_image_bundle",
-                                }
-                            )
-                            continue
-                        seen_hashes[(category_key, subject)][combined_hash] = str(
-                            ordered[0].parent.relative_to(root)
-                        )
+                        bundle_rel = str(ordered[0].parent.relative_to(root))
+                        if group_label != "__ALL__":
+                            bundle_rel = f"{bundle_rel}/{group_label}"
+                        bundle_id = hashlib.sha256(bundle_rel.encode("utf-8")).hexdigest()[:16]
 
                         sub_parts = [*rel_parts, group_label] if group_label != "__ALL__" else rel_parts
                         archive_type = infer_archive_type(sub_parts, "")
@@ -632,7 +661,7 @@ def scan_drive_root(
                                 {
                                     "category": category_key,
                                     "subject": subject,
-                                    "path": str(ordered[0].parent.relative_to(root)),
+                                    "path": bundle_rel,
                                     "reason": "homework_excluded",
                                 }
                             )
@@ -647,9 +676,9 @@ def scan_drive_root(
                             archive_type,
                             is_image_bundle=True,
                         )
-                        items.append(
+                        raw_items.append(
                             {
-                                "id": f"imgs:{combined_hash[:16]}:{category_key}:{subject}",
+                                "id": f"imgs:{bundle_id}:{category_key}:{subject}",
                                 "action": "merge_images_pdf",
                                 "category": category_key,
                                 "subject": subject,
@@ -660,12 +689,13 @@ def scan_drive_root(
                                 "filename": display_name,
                                 "upload_ext": "pdf",
                                 "source_paths": [str(p) for p in ordered],
-                                "relative_path": str(ordered[0].parent.relative_to(root)),
+                                "relative_path": bundle_rel,
                                 "image_count": len(ordered),
-                                "sha256": combined_hash,
+                                "_image_sizes": [p.stat().st_size for p in ordered],
                             }
                         )
 
+    items = dedup_and_append_items(raw_items, skipped)
     return {
         "generated_at": datetime.now().astimezone().isoformat(),
         "root": str(root),
@@ -807,14 +837,18 @@ def upload_manifest(
         token = login_res.json()["access_token"]
         headers = {"Authorization": f"Bearer {token}"}
 
-        # Cache existing courses & archives/messages to stay idempotent
-        courses_res = client.get("/api/courses", headers=headers)
-        courses_res.raise_for_status()
-        grouped_courses = courses_res.json()
         course_id_map: dict[tuple[str, str], int] = {}
-        for cat_key, course_list in grouped_courses.items():
-            for c_obj in course_list or []:
-                course_id_map[(cat_key, normalize_text(c_obj["name"]))] = int(c_obj["id"])
+
+        def refresh_course_id_map() -> None:
+            courses_res = client.get("/api/courses", headers=headers)
+            courses_res.raise_for_status()
+            course_id_map.clear()
+            for cat_key, course_list in courses_res.json().items():
+                for c_obj in course_list or []:
+                    course_id_map[(cat_key, normalize_text(c_obj["name"]))] = int(c_obj["id"])
+
+        # Cache existing courses & archives/messages to stay idempotent
+        refresh_course_id_map()
 
         existing_archives_cache: dict[int, set[tuple[str, int, str]]] = {}
         existing_messages_cache: dict[int, set[tuple[str | None, str]]] = {}
@@ -856,6 +890,9 @@ def upload_manifest(
 
             try:
                 if item["action"] == "course_message":
+                    if cid is None:
+                        refresh_course_id_map()
+                        cid = course_id_map.get((cat_key, subj))
                     if cid is None:
                         c_res = client.post(
                             "/api/courses/admin/courses",
