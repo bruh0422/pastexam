@@ -124,7 +124,7 @@ export const buildWebSocketUrl = (path, { baseURL, queryParams = {} } = {}) => {
 api.interceptors.request.use(
   (config) => {
     const token =
-      getSessionItem(STORAGE_KEYS.session.AUTH_TOKEN) || getLocalItem(STORAGE_KEYS.local.AUTH_TOKEN)
+      getLocalItem(STORAGE_KEYS.local.AUTH_TOKEN) || getSessionItem(STORAGE_KEYS.session.AUTH_TOKEN)
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }

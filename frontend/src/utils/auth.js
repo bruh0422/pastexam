@@ -1,6 +1,14 @@
-import { STORAGE_KEYS, getSessionItem, setSessionItem, removeSessionItem } from './storage'
+import {
+  STORAGE_KEYS,
+  getLocalItem,
+  setLocalItem,
+  removeLocalItem,
+  getSessionItem,
+  removeSessionItem,
+} from './storage'
 
-const TOKEN_KEY = STORAGE_KEYS.session.AUTH_TOKEN
+const LOCAL_TOKEN_KEY = STORAGE_KEYS.local.AUTH_TOKEN
+const SESSION_TOKEN_KEY = STORAGE_KEYS.session.AUTH_TOKEN
 
 export function decodeToken(token) {
   if (!token) return null
@@ -23,7 +31,7 @@ export function decodeToken(token) {
 }
 
 export function getCurrentUser() {
-  const token = getSessionItem(TOKEN_KEY)
+  const token = getToken()
   if (!token) return null
 
   const decoded = decodeToken(token)
@@ -40,7 +48,7 @@ export function getCurrentUser() {
 }
 
 export function isAuthenticated() {
-  const token = getSessionItem(TOKEN_KEY)
+  const token = getToken()
   if (!token) return false
 
   const decoded = decodeToken(token)
@@ -53,13 +61,25 @@ export function isAuthenticated() {
 }
 
 export function setToken(token) {
-  setSessionItem(TOKEN_KEY, token)
+  setLocalItem(LOCAL_TOKEN_KEY, token)
+  removeSessionItem(SESSION_TOKEN_KEY)
 }
 
 export function getToken() {
-  return getSessionItem(TOKEN_KEY)
+  const localToken = getLocalItem(LOCAL_TOKEN_KEY)
+  if (localToken) return localToken
+
+  const sessionToken = getSessionItem(SESSION_TOKEN_KEY)
+  if (sessionToken) {
+    setLocalItem(LOCAL_TOKEN_KEY, sessionToken)
+    removeSessionItem(SESSION_TOKEN_KEY)
+    return sessionToken
+  }
+
+  return null
 }
 
 export function removeToken() {
-  removeSessionItem(TOKEN_KEY)
+  removeLocalItem(LOCAL_TOKEN_KEY)
+  removeSessionItem(SESSION_TOKEN_KEY)
 }

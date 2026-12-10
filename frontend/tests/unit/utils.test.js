@@ -119,6 +119,7 @@ describe('utils/auth', () => {
   const importModule = async () => await import('@/utils/auth.js')
 
   beforeEach(() => {
+    localStorage.clear()
     sessionStorage.clear()
     originalAtob = globalThis.atob
     globalThis.atob = (base64) => Buffer.from(base64, 'base64').toString('binary')
@@ -162,7 +163,7 @@ describe('utils/auth', () => {
 
   it('handles invalid tokens gracefully', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    sessionStorage.setItem('auth-token', 'invalid-token')
+    localStorage.setItem('auth-token', 'invalid-token')
 
     const pastPayload = {
       uid: 1,
@@ -179,19 +180,28 @@ describe('utils/auth', () => {
     expect(getCurrentUser()).toBeNull()
     expect(consoleErrorSpy).toHaveBeenCalled()
 
-    sessionStorage.setItem('auth-token', expiredToken)
+    localStorage.setItem('auth-token', expiredToken)
     expect(isAuthenticated()).toBe(false)
 
     consoleErrorSpy.mockRestore()
   })
 
-  it('persists tokens via helpers', async () => {
+  it('persists tokens via helpers and migrates legacy sessionStorage tokens', async () => {
     const { setToken, getToken, removeToken } = await importModule()
 
+    sessionStorage.setItem('auth-token', 'legacy-session-token')
+    expect(getToken()).toBe('legacy-session-token')
+    expect(localStorage.getItem('auth-token')).toBe('legacy-session-token')
+    expect(sessionStorage.getItem('auth-token')).toBeNull()
+
     setToken('stored-token')
+    expect(localStorage.getItem('auth-token')).toBe('stored-token')
     expect(getToken()).toBe('stored-token')
 
+    sessionStorage.setItem('auth-token', 'stale-session-token')
     removeToken()
     expect(getToken()).toBeNull()
+    expect(localStorage.getItem('auth-token')).toBeNull()
+    expect(sessionStorage.getItem('auth-token')).toBeNull()
   })
 })

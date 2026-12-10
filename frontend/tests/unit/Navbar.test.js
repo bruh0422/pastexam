@@ -277,12 +277,14 @@ describe('Navbar methods', () => {
       isAuthenticated: true,
       userData: { name: 'Alice' },
     }
+    localStorage.setItem('auth-token', 'abc')
     sessionStorage.setItem('auth-token', 'abc')
     localStorage.setItem('selected-subject', 'xyz')
 
     await Navbar.methods.handleLogout.call(ctx)
     expect(logoutMock).toHaveBeenCalled()
     expect(trackEventMock).toHaveBeenCalledWith('logout', { success: true })
+    expect(localStorage.getItem('auth-token')).toBeNull()
     expect(sessionStorage.getItem('auth-token')).toBeNull()
     expect(localStorage.getItem('selected-subject')).toBeNull()
     expect(routerPush).toHaveBeenCalledWith('/')

@@ -624,6 +624,7 @@ export default {
       }
 
       await signOutFirebase()
+      removeLocalItem(STORAGE_KEYS.local.AUTH_TOKEN)
       removeSessionItem(STORAGE_KEYS.session.AUTH_TOKEN)
       removeLocalItem(STORAGE_KEYS.local.SELECTED_SUBJECT)
       removeLocalItem(STORAGE_KEYS.local.ADMIN_CURRENT_TAB)
