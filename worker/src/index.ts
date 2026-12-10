@@ -7,6 +7,7 @@ import usersRoutes from './routes/users';
 import notificationsRoutes from './routes/notifications';
 import miscRoutes from './routes/misc';
 import aiExamRoutes from './routes/ai-exam';
+import rateLimitsRoutes from './routes/rate-limits';
 import r2Routes from './routes/r2';
 
 const app = new Hono<AppBindings>();
@@ -26,6 +27,7 @@ app.route('/api/archives', archivesRoutes);
 app.route('/api/users', usersRoutes);
 app.route('/api/notifications', notificationsRoutes);
 app.route('/api/ai-exam', aiExamRoutes);
+app.route('/api/admin/rate-limits', rateLimitsRoutes);
 app.route('/api', miscRoutes);
 
 // Signed R2 file streaming route

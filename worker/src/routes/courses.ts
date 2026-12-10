@@ -13,6 +13,7 @@ import { signR2Url } from '../utils/crypto';
 import {
   archiveTypeExists,
   checkRateLimit,
+  getRateLimitConfig,
   courseCategoryExists,
   getFileExtension,
   isCategorySeverity,
@@ -760,10 +761,19 @@ courses.post('/:course_id/archives/:archive_id/discussion/messages', async (c) =
   }
 
   const user = c.get('user');
-  const rate = await checkRateLimit(c.env.DB, `discussion:${user.id}`, 10, 60, true);
-  if (!rate.allowed) {
-    c.header('Retry-After', String(rate.retryAfter));
-    return c.json({ detail: '發送訊息過於頻繁，請稍後再試' }, 429);
+  const discussionCfg = await getRateLimitConfig(c.env.DB, 'discussion');
+  if (!(discussionCfg.admin_exempt && user.is_admin)) {
+    const rate = await checkRateLimit(
+      c.env.DB,
+      `discussion:${user.id}`,
+      discussionCfg.max_requests,
+      discussionCfg.window_seconds,
+      true
+    );
+    if (!rate.allowed) {
+      c.header('Retry-After', String(rate.retryAfter));
+      return c.json({ detail: '發送訊息過於頻繁，請稍後再試' }, 429);
+    }
   }
 
   const now = nowIso();
@@ -898,8 +908,15 @@ courses.post('/:course_id/messages', async (c) => {
   }
 
   const user = c.get('user');
-  if (!user.is_admin) {
-    const rate = await checkRateLimit(c.env.DB, `course_msg:${user.id}`, 10, 60, true);
+  const msgCfg = await getRateLimitConfig(c.env.DB, 'course_message');
+  if (!(msgCfg.admin_exempt && user.is_admin)) {
+    const rate = await checkRateLimit(
+      c.env.DB,
+      `course_msg:${user.id}`,
+      msgCfg.max_requests,
+      msgCfg.window_seconds,
+      true
+    );
     if (!rate.allowed) {
       c.header('Retry-After', String(rate.retryAfter));
       return c.json({ detail: '發送留言過於頻繁，請稍後再試' }, 429);

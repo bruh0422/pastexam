@@ -3,7 +3,7 @@ import type { AppBindings, Env, UserRow } from '../types';
 import { ensureDefaultAdmin, requireAuth } from '../middleware/auth';
 import { sha256Hex, signJwt, verifyPassword } from '../utils/crypto';
 import { verifyFirebaseIdToken } from '../utils/firebase';
-import { checkRateLimit, clearRateLimit, nowIso } from '../utils/helpers';
+import { checkRateLimit, clearRateLimit, getRateLimitConfig, nowIso } from '../utils/helpers';
 
 const auth = new Hono<AppBindings>();
 
@@ -160,9 +160,16 @@ auth.post('/login', async (c) => {
     return c.json({ detail: 'Invalid credentials' }, 401);
   }
 
+  const loginCfg = await getRateLimitConfig(c.env.DB, 'login');
   const clientIp = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || 'unknown';
   const rateKey = `login:${clientIp}:${username.toLowerCase()}`;
-  const preCheck = await checkRateLimit(c.env.DB, rateKey, 10, 15 * 60, false);
+  const preCheck = await checkRateLimit(
+    c.env.DB,
+    rateKey,
+    loginCfg.max_requests,
+    loginCfg.window_seconds,
+    false
+  );
   if (!preCheck.allowed) {
     c.header('Retry-After', String(preCheck.retryAfter));
     return c.json({ detail: 'Too many failed login attempts. Please try again later.' }, 429);
@@ -176,7 +183,13 @@ auth.post('/login', async (c) => {
 
   const valid = user ? await verifyPassword(password, user.password_hash) : false;
   if (!user || !valid) {
-    const failed = await checkRateLimit(c.env.DB, rateKey, 10, 15 * 60, true);
+    const failed = await checkRateLimit(
+      c.env.DB,
+      rateKey,
+      loginCfg.max_requests,
+      loginCfg.window_seconds,
+      true
+    );
     if (!failed.allowed) {
       c.header('Retry-After', String(failed.retryAfter));
       return c.json({ detail: 'Too many failed login attempts. Please try again later.' }, 429);

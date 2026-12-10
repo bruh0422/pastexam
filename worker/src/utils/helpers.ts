@@ -161,6 +161,127 @@ export async function clearRateLimit(db: D1Database, key: string): Promise<void>
   await db.prepare('DELETE FROM rate_limits WHERE key = ?').bind(key).run();
 }
 
+export type RateLimitSettingKey = 'upload' | 'login' | 'discussion' | 'course_message';
+
+export interface RateLimitSetting {
+  key: RateLimitSettingKey;
+  label: string;
+  description: string;
+  max_requests: number;
+  window_seconds: number;
+  admin_exempt: boolean;
+  updated_at?: string;
+}
+
+export const RATE_LIMIT_SETTING_KEYS: RateLimitSettingKey[] = [
+  'upload',
+  'login',
+  'discussion',
+  'course_message',
+];
+
+export const DEFAULT_RATE_LIMIT_SETTINGS: Record<RateLimitSettingKey, RateLimitSetting> = {
+  upload: {
+    key: 'upload',
+    label: '上傳考古題',
+    description: '一般使用者上傳考古題檔案的頻率上限',
+    max_requests: 30,
+    window_seconds: 3600,
+    admin_exempt: true,
+  },
+  login: {
+    key: 'login',
+    label: '帳密登入失敗',
+    description: '帳號密碼登入連續失敗的鎖定上限',
+    max_requests: 10,
+    window_seconds: 900,
+    admin_exempt: false,
+  },
+  discussion: {
+    key: 'discussion',
+    label: '考古題討論區留言',
+    description: '使用者在考古題討論區發送訊息的頻率上限',
+    max_requests: 10,
+    window_seconds: 60,
+    admin_exempt: false,
+  },
+  course_message: {
+    key: 'course_message',
+    label: '課程留言板發文',
+    description: '使用者在課程留言板張貼留言的頻率上限',
+    max_requests: 10,
+    window_seconds: 60,
+    admin_exempt: true,
+  },
+};
+
+interface RateLimitSettingRow {
+  key: RateLimitSettingKey;
+  label: string;
+  description: string;
+  max_requests: number;
+  window_seconds: number;
+  admin_exempt: number;
+  updated_at: string;
+}
+
+export async function getRateLimitConfig(
+  db: D1Database,
+  key: RateLimitSettingKey
+): Promise<RateLimitSetting> {
+  const fallback = DEFAULT_RATE_LIMIT_SETTINGS[key];
+  try {
+    const row = await db
+      .prepare(
+        'SELECT key, label, description, max_requests, window_seconds, admin_exempt, updated_at FROM rate_limit_settings WHERE key = ? LIMIT 1'
+      )
+      .bind(key)
+      .first<RateLimitSettingRow>();
+    if (!row) return fallback;
+    return {
+      key,
+      label: row.label || fallback.label,
+      description: row.description || fallback.description,
+      max_requests: Number(row.max_requests) || fallback.max_requests,
+      window_seconds: Number(row.window_seconds) || fallback.window_seconds,
+      admin_exempt: key === 'login' ? false : Boolean(row.admin_exempt),
+      updated_at: row.updated_at,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export async function listRateLimitConfigs(db: D1Database): Promise<RateLimitSetting[]> {
+  try {
+    const rows = await db
+      .prepare(
+        'SELECT key, label, description, max_requests, window_seconds, admin_exempt, updated_at FROM rate_limit_settings'
+      )
+      .all<RateLimitSettingRow>();
+    const map = new Map<string, RateLimitSettingRow>();
+    for (const row of rows.results || []) {
+      map.set(row.key, row);
+    }
+    return RATE_LIMIT_SETTING_KEYS.map((key) => {
+      const fallback = DEFAULT_RATE_LIMIT_SETTINGS[key];
+      const row = map.get(key);
+      if (!row) return fallback;
+      return {
+        key,
+        label: row.label || fallback.label,
+        description: row.description || fallback.description,
+        max_requests: Number(row.max_requests) || fallback.max_requests,
+        window_seconds: Number(row.window_seconds) || fallback.window_seconds,
+        admin_exempt: key === 'login' ? false : Boolean(row.admin_exempt),
+        updated_at: row.updated_at,
+      };
+    });
+  } catch {
+    return RATE_LIMIT_SETTING_KEYS.map((key) => DEFAULT_RATE_LIMIT_SETTINGS[key]);
+  }
+}
+
 export async function trackUserActivity(db: D1Database, userId: number): Promise<void> {
   const nowSec = Math.floor(Date.now() / 1000);
   try {

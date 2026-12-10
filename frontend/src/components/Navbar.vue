@@ -15,15 +15,12 @@
           class="font-bold text-lg md:text-xl title-text clickable-title flex align-items-center"
           @click="handleTitleClick"
         >
-          <img
-            :src="
-              isDarkTheme
-                ? '/favicon-dark/android-chrome-192x192.png'
-                : '/favicon-bright/android-chrome-192x192.png'
-            "
-            alt="favicon"
-            class="mr-2 inline-block align-middle w-[20px] h-[20px] md:w-[24px] md:h-[24px]"
-          />
+          <span
+            class="mr-2 inline-block align-middle text-xl md:text-2xl leading-none"
+            role="img"
+            aria-label="logo"
+            >🐒</span
+          >
           中山資工考古題系統
         </span>
       </template>

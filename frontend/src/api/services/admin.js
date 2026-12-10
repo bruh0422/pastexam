@@ -74,3 +74,15 @@ export const deleteUser = (userId) => {
 export const restoreUser = (userId) => {
   return api.post(`/users/admin/users/${userId}/restore`)
 }
+
+export const getRateLimits = () => {
+  return api.get('/admin/rate-limits')
+}
+
+export const updateRateLimit = (key, data) => {
+  return api.put(`/admin/rate-limits/${encodeURIComponent(key)}`, data)
+}
+
+export const resetRateLimits = () => {
+  return api.post('/admin/rate-limits/reset')
+}

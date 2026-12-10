@@ -10,6 +10,7 @@ import {
   SLUG_KEY_PATTERN,
   archiveTypeExists,
   checkRateLimit,
+  getRateLimitConfig,
   courseCategoryExists,
   generateKeyFromName,
   isCategorySeverity,
@@ -283,11 +284,23 @@ archives.delete('/admin/types/:key', requireAuth, requireAdmin, async (c) => {
 archives.post('/upload', requireAuth, async (c) => {
   const user = c.get('user');
 
-  if (!user.is_admin) {
-    const rate = await checkRateLimit(c.env.DB, `upload:${user.id}`, 30, 3600, true);
+  const rateCfg = await getRateLimitConfig(c.env.DB, 'upload');
+  if (!(rateCfg.admin_exempt && user.is_admin)) {
+    const rate = await checkRateLimit(
+      c.env.DB,
+      `upload:${user.id}`,
+      rateCfg.max_requests,
+      rateCfg.window_seconds,
+      true
+    );
     if (!rate.allowed) {
       c.header('Retry-After', String(rate.retryAfter));
-      return c.json({ detail: 'Upload rate limit exceeded (30 per hour)' }, 429);
+      return c.json(
+        {
+          detail: `Upload rate limit exceeded (${rateCfg.max_requests} per ${rateCfg.window_seconds}s)`,
+        },
+        429
+      );
     }
   }
 

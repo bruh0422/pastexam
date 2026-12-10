@@ -6,6 +6,7 @@
           <Tab value="0">課程管理</Tab>
           <Tab value="1">使用者管理</Tab>
           <Tab value="2">公告管理</Tab>
+          <Tab value="3">速率限制</Tab>
         </TabList>
         <TabPanels>
           <TabPanel value="0">
@@ -341,6 +342,98 @@
                   </template>
                 </Column>
               </DataTable>
+            </div>
+          </TabPanel>
+
+          <TabPanel value="3">
+            <div class="p-2 md:p-4">
+              <div
+                class="flex flex-column md:flex-row justify-content-between align-items-start md:align-items-center mb-4 gap-3"
+              >
+                <div>
+                  <h3 class="m-0 text-lg font-semibold">速率限制設定</h3>
+                  <p class="m-0 mt-1 text-sm text-500">
+                    調整各項 API 的請求上限與時間視窗，儲存後立即生效。
+                  </p>
+                </div>
+                <Button
+                  label="重設為預設值"
+                  icon="pi pi-refresh"
+                  severity="secondary"
+                  outlined
+                  :loading="rateLimitsResetting"
+                  :disabled="rateLimitsLoading"
+                  @click="handleResetRateLimits"
+                />
+              </div>
+
+              <div v-if="rateLimitsLoading" class="flex justify-content-center mt-4">
+                <ProgressSpinner
+                  class="app-progress-spinner"
+                  :strokeWidth="8"
+                  aria-label="載入中"
+                />
+              </div>
+
+              <div v-else class="flex flex-column gap-3">
+                <div
+                  v-for="item in rateLimits"
+                  :key="item.key"
+                  class="p-4 border-1 border-round surface-card flex flex-column md:flex-row justify-content-between align-items-start md:align-items-center gap-4"
+                >
+                  <div class="flex-1 min-w-0">
+                    <div class="font-semibold text-base">{{ item.label }}</div>
+                    <div class="text-sm text-500 mt-1">{{ item.description }}</div>
+                  </div>
+
+                  <div class="flex flex-wrap align-items-end gap-3">
+                    <div class="flex flex-column gap-1">
+                      <label class="text-xs text-500">上限次數</label>
+                      <input
+                        v-model.number="item.max_requests"
+                        type="number"
+                        min="1"
+                        max="10000"
+                        class="p-inputtext p-component w-28"
+                      />
+                    </div>
+
+                    <div class="flex flex-column gap-1">
+                      <label class="text-xs text-500">
+                        時間視窗（{{ formatWindowDuration(item.window_seconds) }}）
+                      </label>
+                      <input
+                        v-model.number="item.window_seconds"
+                        type="number"
+                        min="10"
+                        max="86400"
+                        class="p-inputtext p-component w-28"
+                      />
+                    </div>
+
+                    <div class="flex align-items-center gap-2 pb-2">
+                      <Checkbox
+                        v-model="item.admin_exempt"
+                        :binary="true"
+                        :disabled="item.key === 'login'"
+                        :inputId="`rate-exempt-${item.key}`"
+                      />
+                      <label :for="`rate-exempt-${item.key}`" class="text-sm">
+                        管理員不受限制
+                      </label>
+                    </div>
+
+                    <Button
+                      label="儲存"
+                      icon="pi pi-save"
+                      size="small"
+                      severity="success"
+                      :loading="Boolean(rateLimitSaving[item.key])"
+                      @click="saveRateLimit(item)"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           </TabPanel>
         </TabPanels>
@@ -881,6 +974,9 @@ import {
   updateUser,
   deleteUser,
   restoreUser,
+  getRateLimits,
+  updateRateLimit,
+  resetRateLimits,
   notificationService,
 } from '../api'
 import { useCourseCategories } from '../utils/useCourseCategories'
@@ -978,7 +1074,7 @@ const TAB_STORAGE_KEY = STORAGE_KEYS.local.ADMIN_CURRENT_TAB
 const getInitialTab = () => {
   try {
     const savedTab = getLocalItem(TAB_STORAGE_KEY)
-    if (savedTab && ['0', '1', '2'].includes(savedTab)) {
+    if (savedTab && ['0', '1', '2', '3'].includes(savedTab)) {
       return savedTab
     }
   } catch (e) {
@@ -2092,6 +2188,112 @@ const saveTabToStorage = (tabValue) => {
   }
 }
 
+const rateLimits = ref([])
+const rateLimitsLoading = ref(false)
+const rateLimitsResetting = ref(false)
+const rateLimitSaving = ref({})
+
+const formatWindowDuration = (seconds) => {
+  const sec = Number(seconds)
+  if (!Number.isFinite(sec) || sec <= 0) return '0 秒'
+  if (sec % 3600 === 0) return `${sec / 3600} 小時`
+  if (sec % 60 === 0) return `${sec / 60} 分鐘`
+  return `${sec} 秒`
+}
+
+const loadRateLimits = async () => {
+  rateLimitsLoading.value = true
+  try {
+    const response = await getRateLimits()
+    rateLimits.value = Array.isArray(response?.data) ? response.data : []
+  } catch (error) {
+    console.error('Error loading rate limits:', error)
+    toast.add({
+      severity: 'error',
+      summary: '載入失敗',
+      detail: '無法載入速率限制設定',
+      life: 3000,
+    })
+  } finally {
+    rateLimitsLoading.value = false
+  }
+}
+
+const saveRateLimit = async (item) => {
+  const maxRequests = Number(item.max_requests)
+  const windowSeconds = Number(item.window_seconds)
+  if (!Number.isInteger(maxRequests) || maxRequests < 1 || maxRequests > 10000) {
+    toast.add({
+      severity: 'warn',
+      summary: '格式錯誤',
+      detail: '上限次數需為 1 到 10000 的整數',
+      life: 3000,
+    })
+    return
+  }
+  if (!Number.isInteger(windowSeconds) || windowSeconds < 10 || windowSeconds > 86400) {
+    toast.add({
+      severity: 'warn',
+      summary: '格式錯誤',
+      detail: '時間視窗需為 10 到 86400 秒的整數',
+      life: 3000,
+    })
+    return
+  }
+
+  rateLimitSaving.value = { ...rateLimitSaving.value, [item.key]: true }
+  try {
+    const response = await updateRateLimit(item.key, {
+      max_requests: maxRequests,
+      window_seconds: windowSeconds,
+      admin_exempt: item.key === 'login' ? false : Boolean(item.admin_exempt),
+    })
+    if (response?.data) {
+      Object.assign(item, response.data)
+    }
+    toast.add({
+      severity: 'success',
+      summary: '已更新',
+      detail: `已更新「${item.label}」的速率限制`,
+      life: 2500,
+    })
+  } catch (error) {
+    console.error('Error updating rate limit:', error)
+    toast.add({
+      severity: 'error',
+      summary: '儲存失敗',
+      detail: error?.response?.data?.detail || '無法更新速率限制',
+      life: 3000,
+    })
+  } finally {
+    rateLimitSaving.value = { ...rateLimitSaving.value, [item.key]: false }
+  }
+}
+
+const handleResetRateLimits = async () => {
+  rateLimitsResetting.value = true
+  try {
+    const response = await resetRateLimits()
+    rateLimits.value = Array.isArray(response?.data) ? response.data : []
+    toast.add({
+      severity: 'success',
+      summary: '已重設',
+      detail: '已恢復為預設速率限制',
+      life: 2500,
+    })
+  } catch (error) {
+    console.error('Error resetting rate limits:', error)
+    toast.add({
+      severity: 'error',
+      summary: '重設失敗',
+      detail: '無法重設速率限制',
+      life: 3000,
+    })
+  } finally {
+    rateLimitsResetting.value = false
+  }
+}
+
 const loadTabData = async (value) => {
   const tab = String(value)
 
@@ -2107,6 +2309,11 @@ const loadTabData = async (value) => {
 
   if (tab === '2') {
     await loadNotifications()
+    return
+  }
+
+  if (tab === '3') {
+    await loadRateLimits()
   }
 }
 
@@ -2119,6 +2326,7 @@ const handleTabChange = (value) => {
     0: 'courses',
     1: 'users',
     2: 'notifications',
+    3: 'rate_limits',
   }
 
   trackEvent(EVENTS.SWITCH_TAB, {
