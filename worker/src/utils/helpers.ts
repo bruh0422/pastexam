@@ -1,16 +1,19 @@
 import {
-  ARCHIVE_TYPES,
   CATEGORY_SEVERITIES,
-  COURSE_CATEGORIES,
   NOTIFICATION_SEVERITIES,
-  type ArchiveType,
   type CategorySeverity,
-  type CourseCategory,
   type NotificationRow,
   type NotificationSeverity,
   type UserRead,
   type UserRow,
 } from '../types';
+import {
+  getCachedRateLimitRows,
+  hasCachedArchiveType,
+  hasCachedCourseCategory,
+  shouldTrackUserActivity,
+  type RateLimitSettingRow,
+} from './cache';
 
 export function nowIso(): string {
   return new Date().toISOString();
@@ -21,26 +24,14 @@ export function normalizeName(value: string | null | undefined): string {
   return value.normalize('NFKC').replace(/\s+/g, ' ').trim();
 }
 
-export function isCourseCategory(value: unknown): value is CourseCategory {
-  return typeof value === 'string' && (COURSE_CATEGORIES as readonly string[]).includes(value);
-}
-
 export async function courseCategoryExists(db: D1Database, value: unknown): Promise<boolean> {
   if (typeof value !== 'string' || !value.trim()) return false;
-  const row = await db
-    .prepare('SELECT key FROM course_categories WHERE key = ? LIMIT 1')
-    .bind(value.trim())
-    .first<{ key: string }>();
-  return Boolean(row);
+  return hasCachedCourseCategory(db, value.trim());
 }
 
 export async function archiveTypeExists(db: D1Database, value: unknown): Promise<boolean> {
   if (typeof value !== 'string' || !value.trim()) return false;
-  const row = await db
-    .prepare('SELECT key FROM archive_types WHERE key = ? LIMIT 1')
-    .bind(value.trim())
-    .first<{ key: string }>();
-  return Boolean(row);
+  return hasCachedArchiveType(db, value.trim());
 }
 
 export const SLUG_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/;
@@ -64,10 +55,6 @@ export function getFileExtension(objectName: string | null | undefined): string 
   const lastDot = objectName.lastIndexOf('.');
   if (lastDot === -1 || lastDot === objectName.length - 1) return 'pdf';
   return objectName.slice(lastDot + 1).toLowerCase();
-}
-
-export function isArchiveType(value: unknown): value is ArchiveType {
-  return typeof value === 'string' && (ARCHIVE_TYPES as readonly string[]).includes(value);
 }
 
 export function isNotificationSeverity(value: unknown): value is NotificationSeverity {
@@ -215,68 +202,39 @@ export const DEFAULT_RATE_LIMIT_SETTINGS: Record<RateLimitSettingKey, RateLimitS
   },
 };
 
-interface RateLimitSettingRow {
-  key: RateLimitSettingKey;
-  label: string;
-  description: string;
-  max_requests: number;
-  window_seconds: number;
-  admin_exempt: number;
-  updated_at: string;
+function formatRateLimitSetting(
+  key: RateLimitSettingKey,
+  row: RateLimitSettingRow | undefined
+): RateLimitSetting {
+  const fallback = DEFAULT_RATE_LIMIT_SETTINGS[key];
+  if (!row) return fallback;
+  return {
+    key,
+    label: row.label || fallback.label,
+    description: row.description || fallback.description,
+    max_requests: Number(row.max_requests) || fallback.max_requests,
+    window_seconds: Number(row.window_seconds) || fallback.window_seconds,
+    admin_exempt: key === 'login' ? false : Boolean(row.admin_exempt),
+    updated_at: row.updated_at,
+  };
 }
 
 export async function getRateLimitConfig(
   db: D1Database,
   key: RateLimitSettingKey
 ): Promise<RateLimitSetting> {
-  const fallback = DEFAULT_RATE_LIMIT_SETTINGS[key];
   try {
-    const row = await db
-      .prepare(
-        'SELECT key, label, description, max_requests, window_seconds, admin_exempt, updated_at FROM rate_limit_settings WHERE key = ? LIMIT 1'
-      )
-      .bind(key)
-      .first<RateLimitSettingRow>();
-    if (!row) return fallback;
-    return {
-      key,
-      label: row.label || fallback.label,
-      description: row.description || fallback.description,
-      max_requests: Number(row.max_requests) || fallback.max_requests,
-      window_seconds: Number(row.window_seconds) || fallback.window_seconds,
-      admin_exempt: key === 'login' ? false : Boolean(row.admin_exempt),
-      updated_at: row.updated_at,
-    };
+    const map = await getCachedRateLimitRows(db);
+    return formatRateLimitSetting(key, map.get(key));
   } catch {
-    return fallback;
+    return DEFAULT_RATE_LIMIT_SETTINGS[key];
   }
 }
 
 export async function listRateLimitConfigs(db: D1Database): Promise<RateLimitSetting[]> {
   try {
-    const rows = await db
-      .prepare(
-        'SELECT key, label, description, max_requests, window_seconds, admin_exempt, updated_at FROM rate_limit_settings'
-      )
-      .all<RateLimitSettingRow>();
-    const map = new Map<string, RateLimitSettingRow>();
-    for (const row of rows.results || []) {
-      map.set(row.key, row);
-    }
-    return RATE_LIMIT_SETTING_KEYS.map((key) => {
-      const fallback = DEFAULT_RATE_LIMIT_SETTINGS[key];
-      const row = map.get(key);
-      if (!row) return fallback;
-      return {
-        key,
-        label: row.label || fallback.label,
-        description: row.description || fallback.description,
-        max_requests: Number(row.max_requests) || fallback.max_requests,
-        window_seconds: Number(row.window_seconds) || fallback.window_seconds,
-        admin_exempt: key === 'login' ? false : Boolean(row.admin_exempt),
-        updated_at: row.updated_at,
-      };
-    });
+    const map = await getCachedRateLimitRows(db);
+    return RATE_LIMIT_SETTING_KEYS.map((key) => formatRateLimitSetting(key, map.get(key)));
   } catch {
     return RATE_LIMIT_SETTING_KEYS.map((key) => DEFAULT_RATE_LIMIT_SETTINGS[key]);
   }
@@ -284,6 +242,7 @@ export async function listRateLimitConfigs(db: D1Database): Promise<RateLimitSet
 
 export async function trackUserActivity(db: D1Database, userId: number): Promise<void> {
   const nowSec = Math.floor(Date.now() / 1000);
+  if (!shouldTrackUserActivity(userId, nowSec)) return;
   try {
     await db
       .prepare(

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { AppBindings } from '../types';
 import { requireAdmin, requireAuth } from '../middleware/auth';
+import { invalidateRateLimitCache } from '../utils/cache';
 import {
   DEFAULT_RATE_LIMIT_SETTINGS,
   RATE_LIMIT_SETTING_KEYS,
@@ -69,6 +70,8 @@ rateLimits.put('/:key', async (c) => {
     )
     .run();
 
+  invalidateRateLimitCache();
+
   return c.json({
     key,
     label: defaults.label,
@@ -107,6 +110,7 @@ rateLimits.post('/reset', async (c) => {
     })
   );
 
+  invalidateRateLimitCache();
   return c.json(await listRateLimitConfigs(c.env.DB));
 });
 

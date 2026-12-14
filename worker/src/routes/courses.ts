@@ -9,13 +9,19 @@ import {
   type DiscussionMessageRow,
 } from '../types';
 import { requireAdmin, requireAuth } from '../middleware/auth';
+import {
+  getCachedCourseCategories,
+  invalidateCourseCategoriesCache,
+} from '../utils/cache';
 import { signR2Url } from '../utils/crypto';
 import {
+  SLUG_KEY_PATTERN,
   archiveTypeExists,
   checkRateLimit,
-  getRateLimitConfig,
   courseCategoryExists,
+  generateKeyFromName,
   getFileExtension,
+  getRateLimitConfig,
   isCategorySeverity,
   normalizeName,
   nowIso,
@@ -24,41 +30,24 @@ import {
 
 const courses = new Hono<AppBindings>();
 
-const CATEGORY_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/;
-
-function generateCategoryKey(name: string): string {
-  const asciiSlug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 24);
-  const suffix = crypto.randomUUID().slice(0, 6);
-  return asciiSlug ? `${asciiSlug}_${suffix}` : `cat_${suffix}`;
-}
-
 courses.use('*', requireAuth);
 
 // GET /api/courses/categories (for all authenticated users)
 courses.get('/categories', async (c) => {
-  const rows = await c.env.DB.prepare(
-    'SELECT key, name, tag, icon, severity, sort_order FROM course_categories ORDER BY sort_order ASC, key ASC'
-  ).all<CourseCategoryRow>();
-  return c.json(rows.results || []);
+  return c.json(await getCachedCourseCategories(c.env.DB));
 });
 
 // GET /api/courses
 courses.get('/', async (c) => {
   const [catRows, courseRows] = await Promise.all([
-    c.env.DB.prepare(
-      'SELECT key, name, tag, icon, severity, sort_order FROM course_categories ORDER BY sort_order ASC, key ASC'
-    ).all<CourseCategoryRow>(),
+    getCachedCourseCategories(c.env.DB),
     c.env.DB.prepare(
       'SELECT id, name, category FROM courses WHERE deleted_at IS NULL ORDER BY name ASC'
     ).all<CourseRow>(),
   ]);
 
   const grouped: Record<string, Array<{ id: number; name: string }>> = {};
-  for (const cat of catRows.results || []) {
+  for (const cat of catRows) {
     grouped[cat.key] = [];
   }
 
@@ -74,10 +63,7 @@ courses.get('/', async (c) => {
 
 // Admin Category CRUD (registered before /:course_id)
 courses.get('/admin/categories', requireAdmin, async (c) => {
-  const rows = await c.env.DB.prepare(
-    'SELECT key, name, tag, icon, severity, sort_order FROM course_categories ORDER BY sort_order ASC, key ASC'
-  ).all<CourseCategoryRow>();
-  return c.json(rows.results || []);
+  return c.json(await getCachedCourseCategories(c.env.DB));
 });
 
 courses.post('/admin/categories', requireAdmin, async (c) => {
@@ -102,8 +88,8 @@ courses.post('/admin/categories', requireAdmin, async (c) => {
 
   const tag = normalizeName(body.tag) || name;
   const rawKey = typeof body.key === 'string' ? body.key.trim().toLowerCase() : '';
-  const key = rawKey || generateCategoryKey(name);
-  if (!CATEGORY_KEY_PATTERN.test(key)) {
+  const key = rawKey || generateKeyFromName(name, 'cat');
+  if (!SLUG_KEY_PATTERN.test(key)) {
     return c.json(
       { detail: 'Invalid category key (must be lowercase alphanumeric, _ or -)' },
       400
@@ -153,6 +139,7 @@ courses.post('/admin/categories', requireAdmin, async (c) => {
     .bind(key, name, tag, icon, severity, sortOrder)
     .first<CourseCategoryRow>();
 
+  invalidateCourseCategoriesCache();
   return c.json(created);
 });
 
@@ -192,10 +179,8 @@ courses.put('/admin/categories/reorder', requireAdmin, async (c) => {
     )
   );
 
-  const rows = await c.env.DB.prepare(
-    'SELECT key, name, tag, icon, severity, sort_order FROM course_categories ORDER BY sort_order ASC, key ASC'
-  ).all<CourseCategoryRow>();
-  return c.json(rows.results || []);
+  invalidateCourseCategoriesCache();
+  return c.json(await getCachedCourseCategories(c.env.DB));
 });
 
 courses.put('/admin/categories/:key', requireAdmin, async (c) => {
@@ -259,6 +244,7 @@ courses.put('/admin/categories/:key', requireAdmin, async (c) => {
     .bind(nextName, nextTag, nextIcon, nextSeverity, nextSortOrder, key)
     .first<CourseCategoryRow>();
 
+  invalidateCourseCategoriesCache();
   return c.json(updated);
 });
 
@@ -285,6 +271,7 @@ courses.delete('/admin/categories/:key', requireAdmin, async (c) => {
   }
 
   await c.env.DB.prepare('DELETE FROM course_categories WHERE key = ?').bind(key).run();
+  invalidateCourseCategoriesCache();
   return c.json({ message: 'Category deleted successfully' });
 });
 
@@ -389,21 +376,16 @@ courses.delete('/admin/courses/:course_id', requireAdmin, async (c) => {
   if (!existing) return c.json({ detail: 'Course not found' }, 404);
 
   const now = nowIso();
-  const countRow = await c.env.DB.prepare(
-    'SELECT COUNT(*) as cnt FROM archives WHERE course_id = ? AND deleted_at IS NULL'
-  )
-    .bind(courseId)
-    .first<{ cnt: number }>();
-
-  await c.env.DB.prepare(
-    'UPDATE archives SET deleted_at = ?, updated_at = ? WHERE course_id = ? AND deleted_at IS NULL'
-  )
-    .bind(now, now, courseId)
-    .run();
-
-  await c.env.DB.prepare('UPDATE courses SET deleted_at = ? WHERE id = ?')
-    .bind(now, courseId)
-    .run();
+  const [countRes] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      'SELECT COUNT(*) as cnt FROM archives WHERE course_id = ? AND deleted_at IS NULL'
+    ).bind(courseId),
+    c.env.DB.prepare(
+      'UPDATE archives SET deleted_at = ?, updated_at = ? WHERE course_id = ? AND deleted_at IS NULL'
+    ).bind(now, now, courseId),
+    c.env.DB.prepare('UPDATE courses SET deleted_at = ? WHERE id = ?').bind(now, courseId),
+  ]);
+  const countRow = countRes.results?.[0] as { cnt?: number } | undefined;
 
   return c.json({
     message: 'Course deleted successfully',
@@ -416,25 +398,27 @@ courses.get('/:course_id/archives', async (c) => {
   const courseId = Number(c.req.param('course_id'));
   if (!Number.isInteger(courseId)) return c.json({ detail: 'Invalid course ID' }, 400);
 
-  const course = await c.env.DB.prepare(
-    'SELECT id FROM courses WHERE id = ? AND deleted_at IS NULL LIMIT 1'
-  )
-    .bind(courseId)
-    .first();
-  if (!course) return c.json({ detail: 'Course not found' }, 404);
+  const [courseRes, archivesRes] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT id FROM courses WHERE id = ? AND deleted_at IS NULL LIMIT 1').bind(
+      courseId
+    ),
+    c.env.DB.prepare(
+      `SELECT id, name, academic_year, archive_type, professor, has_answers, object_name, created_at, uploader_id, download_count
+       FROM archives
+       WHERE course_id = ? AND deleted_at IS NULL
+       ORDER BY created_at DESC`
+    ).bind(courseId),
+  ]);
+
+  if ((courseRes.results?.length ?? 0) === 0) {
+    return c.json({ detail: 'Course not found' }, 404);
+  }
 
   const currentUser = c.get('user');
-  const rows = await c.env.DB.prepare(
-    `SELECT id, name, academic_year, archive_type, professor, has_answers, object_name, created_at, uploader_id, download_count
-     FROM archives
-     WHERE course_id = ? AND deleted_at IS NULL
-     ORDER BY created_at DESC`
-  )
-    .bind(courseId)
-    .all<ArchiveRow>();
+  const rows = (archivesRes.results || []) as ArchiveRow[];
 
   return c.json(
-    (rows.results || []).map((a) => ({
+    rows.map((a) => ({
       id: a.id,
       name: a.name,
       academic_year: a.academic_year,
@@ -478,16 +462,15 @@ courses.get('/:course_id/archives/:archive_id/download', async (c) => {
   }
 
   const archive = await c.env.DB.prepare(
-    'SELECT id, object_name FROM archives WHERE id = ? AND course_id = ? AND deleted_at IS NULL LIMIT 1'
+    `UPDATE archives
+     SET download_count = download_count + 1
+     WHERE id = ? AND course_id = ? AND deleted_at IS NULL
+     RETURNING id, object_name`
   )
     .bind(archiveId, courseId)
     .first<{ id: number; object_name: string }>();
 
   if (!archive) return c.json({ detail: 'Archive not found' }, 404);
-
-  await c.env.DB.prepare('UPDATE archives SET download_count = download_count + 1 WHERE id = ?')
-    .bind(archive.id)
-    .run();
 
   const url = await signR2Url(archive.object_name, 60 * 60, c.env.SECRET_KEY);
   return c.json({ url });
@@ -679,46 +662,45 @@ courses.get('/:course_id/archives/:archive_id/discussion/messages', async (c) =>
     return c.json({ detail: 'Invalid ID' }, 400);
   }
 
-  const archive = await c.env.DB.prepare(
-    'SELECT id FROM archives WHERE id = ? AND course_id = ? AND deleted_at IS NULL LIMIT 1'
-  )
-    .bind(archiveId, courseId)
-    .first();
-  if (!archive) return c.json({ detail: 'Archive not found' }, 404);
-
   const rawLimit = Number(c.req.query('limit') ?? '50');
   const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 50;
   const beforeIdParam = c.req.query('before_id');
   const beforeId = beforeIdParam !== undefined && beforeIdParam !== '' ? Number(beforeIdParam) : null;
 
-  let rows: D1Result<DiscussionMessageRow>;
-  if (beforeId !== null && Number.isInteger(beforeId)) {
-    rows = await c.env.DB.prepare(
-      `SELECT m.id, m.archive_id, m.user_id, m.content, m.created_at,
-              u.name AS user_name, u.nickname AS user_nickname
-       FROM archive_discussion_messages m
-       JOIN users u ON u.id = m.user_id
-       WHERE m.archive_id = ? AND m.deleted_at IS NULL AND m.id < ?
-       ORDER BY m.id DESC
-       LIMIT ?`
-    )
-      .bind(archiveId, beforeId, limit)
-      .all<DiscussionMessageRow>();
-  } else {
-    rows = await c.env.DB.prepare(
-      `SELECT m.id, m.archive_id, m.user_id, m.content, m.created_at,
-              u.name AS user_name, u.nickname AS user_nickname
-       FROM archive_discussion_messages m
-       JOIN users u ON u.id = m.user_id
-       WHERE m.archive_id = ? AND m.deleted_at IS NULL
-       ORDER BY m.id DESC
-       LIMIT ?`
-    )
-      .bind(archiveId, limit)
-      .all<DiscussionMessageRow>();
+  const messagesStmt =
+    beforeId !== null && Number.isInteger(beforeId)
+      ? c.env.DB.prepare(
+          `SELECT m.id, m.archive_id, m.user_id, m.content, m.created_at,
+                  u.name AS user_name, u.nickname AS user_nickname
+           FROM archive_discussion_messages m
+           JOIN users u ON u.id = m.user_id
+           WHERE m.archive_id = ? AND m.deleted_at IS NULL AND m.id < ?
+           ORDER BY m.id DESC
+           LIMIT ?`
+        ).bind(archiveId, beforeId, limit)
+      : c.env.DB.prepare(
+          `SELECT m.id, m.archive_id, m.user_id, m.content, m.created_at,
+                  u.name AS user_name, u.nickname AS user_nickname
+           FROM archive_discussion_messages m
+           JOIN users u ON u.id = m.user_id
+           WHERE m.archive_id = ? AND m.deleted_at IS NULL
+           ORDER BY m.id DESC
+           LIMIT ?`
+        ).bind(archiveId, limit);
+
+  const [archiveRes, rowsRes] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      'SELECT id FROM archives WHERE id = ? AND course_id = ? AND deleted_at IS NULL LIMIT 1'
+    ).bind(archiveId, courseId),
+    messagesStmt,
+  ]);
+
+  if ((archiveRes.results?.length ?? 0) === 0) {
+    return c.json({ detail: 'Archive not found' }, 404);
   }
 
-  const list = (rows.results || []).reverse().map((r) => ({
+  const rows = (rowsRes.results || []) as DiscussionMessageRow[];
+  const list = rows.reverse().map((r) => ({
     id: r.id,
     archive_id: r.archive_id,
     user_id: r.user_id,
@@ -852,28 +834,29 @@ courses.get('/:course_id/messages', async (c) => {
   const courseId = Number(c.req.param('course_id'));
   if (!Number.isInteger(courseId)) return c.json({ detail: 'Invalid course ID' }, 400);
 
-  const course = await c.env.DB.prepare(
-    'SELECT id FROM courses WHERE id = ? AND deleted_at IS NULL LIMIT 1'
-  )
-    .bind(courseId)
-    .first();
-  if (!course) return c.json({ detail: 'Course not found' }, 404);
+  const [courseRes, rowsRes] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT id FROM courses WHERE id = ? AND deleted_at IS NULL LIMIT 1').bind(
+      courseId
+    ),
+    c.env.DB.prepare(
+      `SELECT m.id, m.course_id, m.user_id, m.title, m.content, m.is_pinned,
+              m.created_at, m.updated_at,
+              u.name AS user_name, u.nickname AS user_nickname
+       FROM course_messages m
+       JOIN users u ON u.id = m.user_id
+       WHERE m.course_id = ? AND m.deleted_at IS NULL
+       ORDER BY m.is_pinned DESC, m.id DESC
+       LIMIT 200`
+    ).bind(courseId),
+  ]);
 
-  const rows = await c.env.DB.prepare(
-    `SELECT m.id, m.course_id, m.user_id, m.title, m.content, m.is_pinned,
-            m.created_at, m.updated_at,
-            u.name AS user_name, u.nickname AS user_nickname
-     FROM course_messages m
-     JOIN users u ON u.id = m.user_id
-     WHERE m.course_id = ? AND m.deleted_at IS NULL
-     ORDER BY m.is_pinned DESC, m.id DESC
-     LIMIT 200`
-  )
-    .bind(courseId)
-    .all<CourseMessageRow>();
+  if ((courseRes.results?.length ?? 0) === 0) {
+    return c.json({ detail: 'Course not found' }, 404);
+  }
 
   const user = c.get('user');
-  return c.json((rows.results || []).map((row) => serializeCourseMessage(row, user.id)));
+  const rows = (rowsRes.results || []) as CourseMessageRow[];
+  return c.json(rows.map((row) => serializeCourseMessage(row, user.id)));
 });
 
 // POST /api/courses/:course_id/messages

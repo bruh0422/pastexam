@@ -1,32 +1,33 @@
 import { Hono } from 'hono';
 import type { AppBindings, NotificationRow } from '../types';
 import { requireAdmin, requireAuth } from '../middleware/auth';
+import {
+  getCachedActiveNotificationRows,
+  invalidateNotificationsCache,
+} from '../utils/cache';
 import { formatNotificationRead, isNotificationSeverity, nowIso } from '../utils/helpers';
 
 const notifications = new Hono<AppBindings>();
 
 async function getActiveNotifications(db: D1Database) {
   const now = nowIso();
-  const rows = await db
-    .prepare(
-      `SELECT * FROM notifications
-       WHERE deleted_at IS NULL
-         AND is_active = 1
-         AND (starts_at IS NULL OR starts_at <= ?)
-         AND (ends_at IS NULL OR ends_at >= ?)
-       ORDER BY updated_at DESC`
+  const rows = await getCachedActiveNotificationRows(db);
+  return rows
+    .filter(
+      (row) =>
+        (row.starts_at === null || row.starts_at <= now) &&
+        (row.ends_at === null || row.ends_at >= now)
     )
-    .bind(now, now)
-    .all<NotificationRow>();
-
-  return (rows.results || []).map(formatNotificationRead);
+    .map(formatNotificationRead);
 }
 
 notifications.get('/active', async (c) => {
+  c.header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
   return c.json(await getActiveNotifications(c.env.DB));
 });
 
 notifications.get('/', async (c) => {
+  c.header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
   return c.json(await getActiveNotifications(c.env.DB));
 });
 
@@ -77,6 +78,7 @@ notifications.post('/admin/notifications', requireAuth, requireAdmin, async (c) 
     .first<NotificationRow>();
 
   if (!created) return c.json({ detail: 'Failed to create notification' }, 500);
+  invalidateNotificationsCache();
   return c.json(formatNotificationRead(created), 201);
 });
 
@@ -129,6 +131,7 @@ notifications.put('/admin/notifications/:notification_id', requireAuth, requireA
     .bind(nextTitle, nextBody, nextSeverity, nextIsActive, nextStartsAt, nextEndsAt, nowIso(), id)
     .first<NotificationRow>();
 
+  invalidateNotificationsCache();
   return c.json(formatNotificationRead(updated ?? existing));
 });
 
@@ -136,18 +139,15 @@ notifications.delete('/admin/notifications/:notification_id', requireAuth, requi
   const id = Number(c.req.param('notification_id'));
   if (!Number.isInteger(id)) return c.json({ detail: 'Invalid notification ID' }, 400);
 
-  const existing = await c.env.DB.prepare(
-    'SELECT id FROM notifications WHERE id = ? AND deleted_at IS NULL LIMIT 1'
-  )
-    .bind(id)
-    .first();
-  if (!existing) return c.json({ detail: 'Notification not found' }, 404);
-
   const now = nowIso();
-  await c.env.DB.prepare('UPDATE notifications SET deleted_at = ?, updated_at = ? WHERE id = ?')
+  const deleted = await c.env.DB.prepare(
+    'UPDATE notifications SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL RETURNING id'
+  )
     .bind(now, now, id)
-    .run();
+    .first<{ id: number }>();
+  if (!deleted) return c.json({ detail: 'Notification not found' }, 404);
 
+  invalidateNotificationsCache();
   return c.body(null, 204);
 });
 

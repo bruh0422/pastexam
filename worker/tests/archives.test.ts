@@ -74,7 +74,27 @@ describe('Archives & R2 routes', () => {
     const r2Res = await app.request(previewUrl, {}, env);
     expect(r2Res.status).toBe(200);
     expect(r2Res.headers.get('content-type')).toBe('application/pdf');
+    expect(r2Res.headers.get('cache-control')).toBe('private, max-age=1800, immutable');
+    expect(r2Res.headers.get('x-content-type-options')).toBe('nosniff');
+    const etag = r2Res.headers.get('etag');
+    expect(etag).toBeTruthy();
     expect(await r2Res.text()).toContain('%PDF-1.4');
+
+    // Conditional GET with matching ETag returns 304 Not Modified
+    const notModRes = await app.request(
+      previewUrl,
+      { headers: { 'If-None-Match': etag! } },
+      env
+    );
+    expect(notModRes.status).toBe(304);
+    expect(notModRes.headers.get('etag')).toBe(etag);
+
+    // HEAD request returns metadata with empty body
+    const headRes = await app.request(previewUrl, { method: 'HEAD' }, env);
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get('content-length')).toBe(String(pdfBytes.length));
+    expect(headRes.headers.get('etag')).toBe(etag);
+    expect(await headRes.text()).toBe('');
 
     // Range request returns 206 Partial Content
     const rangeRes = await app.request(

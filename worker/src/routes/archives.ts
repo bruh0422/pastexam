@@ -7,6 +7,10 @@ import {
 } from '../types';
 import { requireAdmin, requireAuth } from '../middleware/auth';
 import {
+  getCachedArchiveTypes,
+  invalidateArchiveTypesCache,
+} from '../utils/cache';
+import {
   SLUG_KEY_PATTERN,
   archiveTypeExists,
   checkRateLimit,
@@ -78,18 +82,12 @@ function hasValidMagicBytes(bytes: Uint8Array, ext: UploadFormat['ext']): boolea
 
 // GET /api/archives/types (authenticated users)
 archives.get('/types', requireAuth, async (c) => {
-  const rows = await c.env.DB.prepare(
-    'SELECT key, name, severity, sort_order FROM archive_types ORDER BY sort_order ASC, key ASC'
-  ).all<ArchiveTypeRow>();
-  return c.json(rows.results || []);
+  return c.json(await getCachedArchiveTypes(c.env.DB));
 });
 
 // Admin Archive Type CRUD & Reorder
 archives.get('/admin/types', requireAuth, requireAdmin, async (c) => {
-  const rows = await c.env.DB.prepare(
-    'SELECT key, name, severity, sort_order FROM archive_types ORDER BY sort_order ASC, key ASC'
-  ).all<ArchiveTypeRow>();
-  return c.json(rows.results || []);
+  return c.json(await getCachedArchiveTypes(c.env.DB));
 });
 
 archives.post('/admin/types', requireAuth, requireAdmin, async (c) => {
@@ -157,6 +155,7 @@ archives.post('/admin/types', requireAuth, requireAdmin, async (c) => {
     .bind(key, name, severity, sortOrder)
     .first<ArchiveTypeRow>();
 
+  invalidateArchiveTypesCache();
   return c.json(created);
 });
 
@@ -196,10 +195,8 @@ archives.put('/admin/types/reorder', requireAuth, requireAdmin, async (c) => {
     )
   );
 
-  const rows = await c.env.DB.prepare(
-    'SELECT key, name, severity, sort_order FROM archive_types ORDER BY sort_order ASC, key ASC'
-  ).all<ArchiveTypeRow>();
-  return c.json(rows.results || []);
+  invalidateArchiveTypesCache();
+  return c.json(await getCachedArchiveTypes(c.env.DB));
 });
 
 archives.put('/admin/types/:key', requireAuth, requireAdmin, async (c) => {
@@ -252,6 +249,7 @@ archives.put('/admin/types/:key', requireAuth, requireAdmin, async (c) => {
     .bind(nextName, nextSeverity, nextSortOrder, key)
     .first<ArchiveTypeRow>();
 
+  invalidateArchiveTypesCache();
   return c.json(updated);
 });
 
@@ -278,6 +276,7 @@ archives.delete('/admin/types/:key', requireAuth, requireAdmin, async (c) => {
   }
 
   await c.env.DB.prepare('DELETE FROM archive_types WHERE key = ?').bind(key).run();
+  invalidateArchiveTypesCache();
   return c.json({ message: 'Archive type deleted successfully' });
 });
 

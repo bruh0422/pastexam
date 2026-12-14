@@ -1,18 +1,3 @@
-export const COURSE_CATEGORIES = [
-  'freshman',
-  'sophomore',
-  'junior',
-  'senior',
-  'graduate',
-  'interdisciplinary',
-  'general',
-] as const;
-
-export type CourseCategory = (typeof COURSE_CATEGORIES)[number];
-
-export const ARCHIVE_TYPES = ['quiz', 'midterm', 'final', 'homework', 'material', 'other'] as const;
-export type ArchiveType = (typeof ARCHIVE_TYPES)[number];
-
 export const CATEGORY_SEVERITIES = [
   'info',
   'success',

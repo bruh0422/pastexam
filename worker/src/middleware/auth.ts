@@ -1,9 +1,12 @@
 import type { MiddlewareHandler } from 'hono';
 import type { AppBindings, Env, UserRow } from '../types';
+import { isDefaultAdminEnsured, markDefaultAdminEnsured } from '../utils/cache';
 import { hashPassword, sha256Hex, verifyJwt } from '../utils/crypto';
 import { trackUserActivity } from '../utils/helpers';
 
 export async function ensureDefaultAdmin(env: Env): Promise<void> {
+  if (isDefaultAdminEnsured()) return;
+
   const adminName = (env.DEFAULT_ADMIN_NAME || 'admin').trim();
   const adminEmail = (env.DEFAULT_ADMIN_EMAIL || 'admin@pastexam.local').trim().toLowerCase();
   const adminPassword = env.DEFAULT_ADMIN_PASSWORD;
@@ -15,7 +18,10 @@ export async function ensureDefaultAdmin(env: Env): Promise<void> {
     .bind(adminName, adminEmail)
     .first<{ id: number }>();
 
-  if (existing) return;
+  if (existing) {
+    markDefaultAdminEnsured();
+    return;
+  }
 
   const passwordHash = await hashPassword(adminPassword);
   await env.DB.prepare(
@@ -24,6 +30,7 @@ export async function ensureDefaultAdmin(env: Env): Promise<void> {
   )
     .bind(adminEmail, adminName, adminName, passwordHash)
     .run();
+  markDefaultAdminEnsured();
 }
 
 export const requireAuth: MiddlewareHandler<AppBindings> = async (c, next) => {
@@ -48,22 +55,20 @@ export const requireAuth: MiddlewareHandler<AppBindings> = async (c, next) => {
   }
 
   const tokenHash = await sha256Hex(token);
-  const revoked = await c.env.DB.prepare(
-    'SELECT token_hash FROM revoked_tokens WHERE token_hash = ? LIMIT 1'
-  )
-    .bind(tokenHash)
-    .first();
+  const [revokedRes, userRes] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT token_hash FROM revoked_tokens WHERE token_hash = ? LIMIT 1').bind(
+      tokenHash
+    ),
+    c.env.DB.prepare('SELECT * FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1').bind(
+      payload.uid
+    ),
+  ]);
 
-  if (revoked) {
+  if ((revokedRes.results?.length ?? 0) > 0) {
     return c.json({ detail: 'Token has been revoked' }, 401);
   }
 
-  const user = await c.env.DB.prepare(
-    'SELECT * FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1'
-  )
-    .bind(payload.uid)
-    .first<UserRow>();
-
+  const user = (userRes.results?.[0] as UserRow | undefined) ?? null;
   if (!user) {
     return c.json({ detail: 'User not found or suspended' }, 401);
   }
@@ -71,8 +76,14 @@ export const requireAuth: MiddlewareHandler<AppBindings> = async (c, next) => {
   c.set('user', user);
   c.set('token', token);
   c.set('jwtPayload', payload);
+  c.header('Cache-Control', 'private, no-store');
 
-  await trackUserActivity(c.env.DB, user.id);
+  const activityPromise = trackUserActivity(c.env.DB, user.id);
+  try {
+    c.executionCtx.waitUntil(activityPromise);
+  } catch {
+    await activityPromise;
+  }
   await next();
 };
 

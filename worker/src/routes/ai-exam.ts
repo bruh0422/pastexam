@@ -208,14 +208,22 @@ async function runAiExamJob(
   };
 
   try {
-    await env.DB.prepare("UPDATE ai_exam_jobs SET status = 'in_progress' WHERE task_id = ?")
-      .bind(taskId)
-      .run();
+    const placeholders = archiveIds.map(() => '?').join(', ');
+    const [, userRes, archivesRes] = await env.DB.batch([
+      env.DB.prepare("UPDATE ai_exam_jobs SET status = 'in_progress' WHERE task_id = ?").bind(
+        taskId
+      ),
+      env.DB.prepare('SELECT gemini_api_key FROM users WHERE id = ? LIMIT 1').bind(userId),
+      env.DB.prepare(
+        `SELECT a.id, a.name, a.professor, a.academic_year, a.archive_type, a.object_name,
+                c.name AS course_name
+         FROM archives a
+         JOIN courses c ON c.id = a.course_id
+         WHERE a.id IN (${placeholders}) AND a.deleted_at IS NULL AND c.deleted_at IS NULL`
+      ).bind(...archiveIds),
+    ]);
 
-    const userRow = await env.DB.prepare('SELECT gemini_api_key FROM users WHERE id = ? LIMIT 1')
-      .bind(userId)
-      .first<{ gemini_api_key: string | null }>();
-
+    const userRow = (userRes.results?.[0] as { gemini_api_key: string | null } | undefined) ?? null;
     if (!userRow?.gemini_api_key) {
       await failJob('api_key_missing');
       return;
@@ -227,30 +235,30 @@ async function runAiExamJob(
       return;
     }
 
-    const placeholders = archiveIds.map(() => '?').join(', ');
-    const rows = await env.DB.prepare(
-      `SELECT a.id, a.name, a.professor, a.academic_year, a.archive_type, a.object_name,
-              c.name AS course_name
-       FROM archives a
-       JOIN courses c ON c.id = a.course_id
-       WHERE a.id IN (${placeholders}) AND a.deleted_at IS NULL AND c.deleted_at IS NULL`
-    )
-      .bind(...archiveIds)
-      .all<{
-        id: number;
-        name: string;
-        professor: string;
-        academic_year: number;
-        archive_type: string;
-        object_name: string;
-        course_name: string;
-      }>();
+    const archivesList = (archivesRes.results || []) as Array<{
+      id: number;
+      name: string;
+      professor: string;
+      academic_year: number;
+      archive_type: string;
+      object_name: string;
+      course_name: string;
+    }>;
 
-    const archivesList = rows.results || [];
     if (archivesList.length === 0) {
       await failJob('failed');
       return;
     }
+
+    const pdfItems = archivesList.filter((item) => item.object_name.toLowerCase().endsWith('.pdf'));
+    const fetchedPdfs = await Promise.all(
+      pdfItems.map(async (item) => {
+        const obj = await env.BUCKET.get(item.object_name);
+        if (!obj) return null;
+        const buf = await obj.arrayBuffer();
+        return { item, b64: bytesToBase64(new Uint8Array(buf)) };
+      })
+    );
 
     const parts: Array<Record<string, unknown>> = [];
     const archivesUsed: Array<{
@@ -262,12 +270,9 @@ async function runAiExamJob(
       archive_type: string;
     }> = [];
 
-    for (const item of archivesList) {
-      if (!item.object_name.toLowerCase().endsWith('.pdf')) continue;
-      const obj = await env.BUCKET.get(item.object_name);
-      if (!obj) continue;
-      const buf = await obj.arrayBuffer();
-      const b64 = bytesToBase64(new Uint8Array(buf));
+    for (const entry of fetchedPdfs) {
+      if (!entry) continue;
+      const { item, b64 } = entry;
       parts.push({
         inlineData: {
           mimeType: 'application/pdf',

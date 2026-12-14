@@ -18,7 +18,10 @@ app.onError((err, c) => {
 });
 
 // Health check
-app.get('/api/health', (c) => c.json({ status: 'ok' }));
+app.get('/api/health', (c) => {
+  c.header('Cache-Control', 'no-store');
+  return c.json({ status: 'ok' });
+});
 
 // API routes
 app.route('/api/auth', authRoutes);
@@ -35,6 +38,7 @@ app.route('/r2', r2Routes);
 
 // Unknown API / R2 routes return 404 JSON
 app.all('/api/*', (c) => c.json({ detail: 'Not found' }, 404));
+app.all('/r2/*', (c) => c.json({ detail: 'Not found' }, 404));
 
 // Fallback to Cloudflare Workers Static Assets (Vue SPA)
 app.all('*', async (c) => {

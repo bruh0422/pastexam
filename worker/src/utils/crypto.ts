@@ -65,14 +65,25 @@ export async function sha256Hex(input: string): Promise<string> {
   return bytesToHex(new Uint8Array(hash));
 }
 
-async function importHmacKey(secret: string, usages: Array<'sign' | 'verify'>): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
-    'raw',
-    encoder.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    usages
-  );
+const MAX_CACHED_KEYS = 16;
+const hmacKeyCache = new Map<string, Promise<CryptoKey>>();
+const aesKeyCache = new Map<string, Promise<CryptoKey>>();
+
+function importHmacKey(secret: string, usages: Array<'sign' | 'verify'>): Promise<CryptoKey> {
+  const cacheKey = `${usages.join(',')}:${secret}`;
+  let pending = hmacKeyCache.get(cacheKey);
+  if (!pending) {
+    if (hmacKeyCache.size >= MAX_CACHED_KEYS) hmacKeyCache.clear();
+    pending = crypto.subtle.importKey(
+      'raw',
+      encoder.encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      usages
+    );
+    hmacKeyCache.set(cacheKey, pending);
+  }
+  return pending;
 }
 
 export async function signJwt(payload: JwtPayload, secret: string): Promise<string> {
@@ -157,9 +168,18 @@ export async function verifyPassword(password: string, storedHash: string | null
   }
 }
 
-async function deriveAesKey(secretKey: string): Promise<CryptoKey> {
-  const raw = await crypto.subtle.digest('SHA-256', encoder.encode(secretKey));
-  return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+function deriveAesKey(secretKey: string): Promise<CryptoKey> {
+  let pending = aesKeyCache.get(secretKey);
+  if (!pending) {
+    if (aesKeyCache.size >= MAX_CACHED_KEYS) aesKeyCache.clear();
+    pending = crypto.subtle
+      .digest('SHA-256', encoder.encode(secretKey))
+      .then((raw) =>
+        crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt'])
+      );
+    aesKeyCache.set(secretKey, pending);
+  }
+  return pending;
 }
 
 export async function encryptSecret(plaintext: string, secretKey: string): Promise<string> {

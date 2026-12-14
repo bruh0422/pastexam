@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Env } from '../../src/types';
+import { clearAllWorkerCaches } from '../../src/utils/cache';
 
 const MIGRATIONS_DIR = resolve(process.cwd(), 'migrations');
 const MIGRATION_SQL = readdirSync(MIGRATIONS_DIR)
@@ -86,6 +87,7 @@ export class MockD1Database {
 interface StoredR2Object {
   data: Uint8Array;
   contentType: string;
+  httpEtag: string;
 }
 
 export class MockR2Bucket {
@@ -104,11 +106,24 @@ export class MockR2Bucket {
     } else {
       bytes = new Uint8Array(value);
     }
+    const httpEtag = `"mock-${bytes.byteLength}-${key.length}"`;
     this.store.set(key, {
       data: bytes,
       contentType: options?.httpMetadata?.contentType || 'application/octet-stream',
+      httpEtag,
     });
-    return { key, size: bytes.byteLength };
+    return { key, size: bytes.byteLength, httpEtag };
+  }
+
+  async head(key: string) {
+    const entry = this.store.get(key);
+    if (!entry) return null;
+    return {
+      key,
+      size: entry.data.byteLength,
+      httpEtag: entry.httpEtag,
+      httpMetadata: { contentType: entry.contentType },
+    };
   }
 
   async get(key: string, options?: { range?: Headers | { offset?: number; length?: number; suffix?: number } }) {
@@ -132,6 +147,7 @@ export class MockR2Bucket {
     return {
       key,
       size: entry.data.byteLength,
+      httpEtag: entry.httpEtag,
       httpMetadata: { contentType: entry.contentType },
       range: rangeMeta,
       body: new ReadableStream({
@@ -152,6 +168,7 @@ export class MockR2Bucket {
 }
 
 export function createTestEnv(overrides: Partial<Env> = {}) {
+  clearAllWorkerCaches();
   const db = new MockD1Database();
   const bucket = new MockR2Bucket();
   const env: Env = {

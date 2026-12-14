@@ -3,9 +3,14 @@ import type { AppBindings, Env, UserRow } from '../types';
 import { ensureDefaultAdmin, requireAuth } from '../middleware/auth';
 import { sha256Hex, signJwt, verifyPassword } from '../utils/crypto';
 import { verifyFirebaseIdToken } from '../utils/firebase';
-import { checkRateLimit, clearRateLimit, getRateLimitConfig, nowIso } from '../utils/helpers';
+import { checkRateLimit, getRateLimitConfig, nowIso } from '../utils/helpers';
 
 const auth = new Hono<AppBindings>();
+
+auth.use('*', async (c, next) => {
+  await next();
+  c.header('Cache-Control', 'no-store');
+});
 
 function getTokenTtlSec(env: Env): number {
   const mins = Number(env.ACCESS_TOKEN_EXPIRE_MINUTES || '10080');
@@ -96,16 +101,16 @@ async function handleGoogleLogin(c: Context<AppBindings>) {
     if (user.deleted_at) {
       return c.json({ detail: 'Account is suspended' }, 403);
     }
-    await c.env.DB.prepare(
+    user = (await c.env.DB.prepare(
       `UPDATE users
        SET oauth_provider = COALESCE(oauth_provider, 'firebase'),
            oauth_sub = COALESCE(oauth_sub, ?),
            last_login = ?
-       WHERE id = ?`
+       WHERE id = ?
+       RETURNING *`
     )
       .bind(claims.sub, now, user.id)
-      .run();
-    user = (await c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>())!;
+      .first<UserRow>())!;
   } else {
     const countRow = await c.env.DB.prepare('SELECT COUNT(*) as cnt FROM users').first<{ cnt: number }>();
     const defaultAdminEmail = (c.env.DEFAULT_ADMIN_EMAIL || '').trim().toLowerCase();
@@ -197,10 +202,10 @@ auth.post('/login', async (c) => {
     return c.json({ detail: 'Invalid credentials' }, 401);
   }
 
-  await clearRateLimit(c.env.DB, rateKey);
-  await c.env.DB.prepare('UPDATE users SET last_login = ? WHERE id = ?')
-    .bind(nowIso(), user.id)
-    .run();
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM rate_limits WHERE key = ?').bind(rateKey),
+    c.env.DB.prepare('UPDATE users SET last_login = ? WHERE id = ?').bind(nowIso(), user.id),
+  ]);
 
   const accessToken = await issueAppToken(user, c.env);
   return c.json({ access_token: accessToken, token_type: 'bearer' });
@@ -213,19 +218,14 @@ auth.post('/logout', requireAuth, async (c) => {
   const nowSec = Math.floor(Date.now() / 1000);
   const tokenHash = await sha256Hex(token);
 
-  await c.env.DB.prepare('UPDATE users SET last_logout = ? WHERE id = ?')
-    .bind(nowIso(), user.id)
-    .run();
-
-  await c.env.DB.prepare(
-    'INSERT OR REPLACE INTO revoked_tokens (token_hash, expires_at) VALUES (?, ?)'
-  )
-    .bind(tokenHash, payload.exp)
-    .run();
-
-  await c.env.DB.prepare('DELETE FROM revoked_tokens WHERE expires_at <= ?')
-    .bind(nowSec)
-    .run();
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE users SET last_logout = ? WHERE id = ?').bind(nowIso(), user.id),
+    c.env.DB.prepare('INSERT OR REPLACE INTO revoked_tokens (token_hash, expires_at) VALUES (?, ?)').bind(
+      tokenHash,
+      payload.exp
+    ),
+    c.env.DB.prepare('DELETE FROM revoked_tokens WHERE expires_at <= ?').bind(nowSec),
+  ]);
 
   return c.json({ message: 'Successfully logged out' });
 });

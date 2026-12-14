@@ -87,19 +87,21 @@ users.get('/admin/users', requireAdmin, async (c) => {
   orderParts.push('id ASC');
   const orderSql = `ORDER BY ${orderParts.join(', ')}`;
 
-  const countRow = await c.env.DB.prepare(`SELECT COUNT(*) as total FROM users ${whereSql}`)
-    .bind(...params)
-    .first<{ total: number }>();
-
   const offset = (page - 1) * pageSize;
-  const rows = await c.env.DB.prepare(
-    `SELECT * FROM users ${whereSql} ${orderSql} LIMIT ? OFFSET ?`
-  )
-    .bind(...params, pageSize, offset)
-    .all<UserRow>();
+  const [countRes, rowsRes] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT COUNT(*) as total FROM users ${whereSql}`).bind(...params),
+    c.env.DB.prepare(`SELECT * FROM users ${whereSql} ${orderSql} LIMIT ? OFFSET ?`).bind(
+      ...params,
+      pageSize,
+      offset
+    ),
+  ]);
+
+  const countRow = countRes.results?.[0] as { total?: number } | undefined;
+  const rows = (rowsRes.results || []) as UserRow[];
 
   return c.json({
-    items: (rows.results || []).map(formatUserRead),
+    items: rows.map(formatUserRead),
     total: countRow?.total ?? 0,
     page,
     page_size: pageSize,
@@ -205,14 +207,12 @@ users.delete('/admin/users/:user_id', requireAdmin, async (c) => {
     return c.json({ detail: 'Cannot suspend your own account' }, 400);
   }
 
-  const existing = await c.env.DB.prepare('SELECT id FROM users WHERE id = ? LIMIT 1')
-    .bind(userId)
-    .first();
-  if (!existing) return c.json({ detail: 'User not found' }, 404);
-
-  await c.env.DB.prepare('UPDATE users SET deleted_at = ?, is_admin = 0 WHERE id = ?')
+  const suspended = await c.env.DB.prepare(
+    'UPDATE users SET deleted_at = ?, is_admin = 0 WHERE id = ? RETURNING id'
+  )
     .bind(nowIso(), userId)
-    .run();
+    .first<{ id: number }>();
+  if (!suspended) return c.json({ detail: 'User not found' }, 404);
 
   return c.json({ detail: 'User suspended successfully' });
 });
@@ -221,18 +221,14 @@ users.post('/admin/users/:user_id/restore', requireAdmin, async (c) => {
   const userId = Number(c.req.param('user_id'));
   if (!Number.isInteger(userId)) return c.json({ detail: 'Invalid user ID' }, 400);
 
-  const existing = await c.env.DB.prepare('SELECT * FROM users WHERE id = ? LIMIT 1')
-    .bind(userId)
-    .first<UserRow>();
-  if (!existing) return c.json({ detail: 'User not found' }, 404);
-
   const restored = await c.env.DB.prepare(
     'UPDATE users SET deleted_at = NULL, is_admin = 0 WHERE id = ? RETURNING *'
   )
     .bind(userId)
     .first<UserRow>();
+  if (!restored) return c.json({ detail: 'User not found' }, 404);
 
-  return c.json(formatUserRead(restored ?? { ...existing, deleted_at: null, is_admin: 0 }));
+  return c.json(formatUserRead(restored));
 });
 
 export default users;

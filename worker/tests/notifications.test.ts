@@ -75,16 +75,51 @@ describe('Notifications, Meme, and Statistics routes', () => {
 
     const memeRes = await app.request('/api/meme', {}, env);
     expect(memeRes.status).toBe(200);
+    expect(memeRes.headers.get('cache-control')).toBe('no-store');
     const meme = (await memeRes.json()) as { id: number; content: string; language: string };
     expect(meme.content.length).toBeGreaterThan(0);
 
     const statsRes = await app.request('/api/statistics', {}, env);
     expect(statsRes.status).toBe(200);
+    expect(statsRes.headers.get('cache-control')).toBe('public, max-age=30, stale-while-revalidate=60');
     const stats = (await statsRes.json()) as {
       success: boolean;
       data: { totalUsers: number; totalDownloads: number; totalArchives: number; totalCourses: number };
     };
     expect(stats.success).toBe(true);
     expect(stats.data.totalDownloads).toBe(0);
+  });
+
+  it('sets private no-store on authenticated endpoints and invalidates rate-limit cache on update', async () => {
+    const { env } = createTestEnv();
+    const token = await loginAdmin(env);
+    const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+
+    const meRes = await app.request('/api/users/me', { headers: { Authorization: `Bearer ${token}` } }, env);
+    expect(meRes.status).toBe(200);
+    expect(meRes.headers.get('cache-control')).toBe('private, no-store');
+
+    const activeRes = await app.request('/api/notifications/active', {}, env);
+    expect(activeRes.status).toBe(200);
+    expect(activeRes.headers.get('cache-control')).toBe('public, max-age=30, stale-while-revalidate=60');
+
+    // Warm rate-limit cache, update a setting, and verify updated value is returned immediately
+    const listBefore = await app.request('/api/admin/rate-limits', { headers: auth }, env);
+    expect(listBefore.status).toBe(200);
+
+    const putRes = await app.request(
+      '/api/admin/rate-limits/upload',
+      {
+        method: 'PUT',
+        headers: auth,
+        body: JSON.stringify({ max_requests: 42, window_seconds: 1800, admin_exempt: true }),
+      },
+      env
+    );
+    expect(putRes.status).toBe(200);
+
+    const listAfter = await app.request('/api/admin/rate-limits', { headers: auth }, env);
+    const settings = (await listAfter.json()) as Array<{ key: string; max_requests: number }>;
+    expect(settings.find((s) => s.key === 'upload')?.max_requests).toBe(42);
   });
 });
