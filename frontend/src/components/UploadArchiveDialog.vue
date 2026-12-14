@@ -672,7 +672,6 @@
 import { ref, computed, watch, nextTick, defineAsyncComponent } from 'vue'
 import { useToast } from 'primevue/usetoast'
 import { courseService, archiveService } from '../api'
-import { PDFDocument } from 'pdf-lib'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
 import { useMountOnce } from '../utils/useMountOnce'
@@ -739,6 +738,7 @@ const describeInvalidFile = (file) => {
 const prepareAnonymousPdf = async (file) => {
   let pdfDoc
   try {
+    const { PDFDocument } = await import('pdf-lib')
     pdfDoc = await PDFDocument.load(await file.arrayBuffer())
   } catch (error) {
     console.error('PDF load error:', error)

@@ -31,6 +31,27 @@ export default defineConfig(({ mode }) => {
       rolldownOptions: {
         treeshake:
           mode === 'production' ? { manualPureFunctions: ['console.log', 'console.debug'] } : {},
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vue-vendor',
+                test: /node_modules[\\/](vue|@vue|vue-router)[\\/]/,
+                priority: 20,
+              },
+              {
+                name: 'firebase',
+                test: /node_modules[\\/](firebase|@firebase)[\\/]/,
+                priority: 15,
+              },
+              {
+                name: 'pdf-lib',
+                test: /node_modules[\\/]pdf-lib[\\/]/,
+                priority: 15,
+              },
+            ],
+          },
+        },
       },
     },
     plugins: [

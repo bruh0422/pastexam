@@ -1,5 +1,11 @@
-import { initializeApp, getApps } from 'firebase/app'
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth'
+let firebaseModulesPromise = null
+
+function loadFirebaseModules() {
+  if (!firebaseModulesPromise) {
+    firebaseModulesPromise = Promise.all([import('firebase/app'), import('firebase/auth')])
+  }
+  return firebaseModulesPromise
+}
 
 function getFirebaseConfig() {
   return {
@@ -15,18 +21,20 @@ export function isFirebaseConfigured() {
   return Boolean(config.apiKey && config.authDomain && config.projectId)
 }
 
-function getFirebaseAuthInstance() {
+async function getFirebaseAuthInstance() {
   const config = getFirebaseConfig()
   if (!config.apiKey || !config.authDomain || !config.projectId) {
     throw new Error('Firebase 設定尚未完成，請檢查 VITE_FIREBASE_* 環境變數')
   }
 
+  const [{ initializeApp, getApps }, { getAuth }] = await loadFirebaseModules()
   const app = getApps().length ? getApps()[0] : initializeApp(config)
   return getAuth(app)
 }
 
 export async function signInWithGoogle() {
-  const auth = getFirebaseAuthInstance()
+  const auth = await getFirebaseAuthInstance()
+  const [, { GoogleAuthProvider, signInWithPopup }] = await loadFirebaseModules()
   const provider = new GoogleAuthProvider()
   provider.setCustomParameters({ prompt: 'select_account' })
   const result = await signInWithPopup(auth, provider)
@@ -34,7 +42,9 @@ export async function signInWithGoogle() {
 }
 
 export async function signOutFirebase() {
+  if (!firebaseModulesPromise) return
   try {
+    const [{ getApps }, { getAuth, signOut }] = await loadFirebaseModules()
     if (!getApps().length) return
     const auth = getAuth(getApps()[0])
     await signOut(auth)

@@ -7,12 +7,7 @@ const initialThemeIsDark = (() => {
 })()
 const isDarkTheme = ref(initialThemeIsDark)
 
-export function useTheme() {
-  const toggleTheme = () => {
-    isDarkTheme.value = !isDarkTheme.value
-    setLocalItem(STORAGE_KEYS.local.THEME_PREFERENCE, isDarkTheme.value ? 'dark' : 'light')
-  }
-
+if (typeof document !== 'undefined') {
   watch(
     isDarkTheme,
     (newValue) => {
@@ -24,6 +19,13 @@ export function useTheme() {
     },
     { immediate: true }
   )
+}
+
+export function useTheme() {
+  const toggleTheme = () => {
+    isDarkTheme.value = !isDarkTheme.value
+    setLocalItem(STORAGE_KEYS.local.THEME_PREFERENCE, isDarkTheme.value ? 'dark' : 'light')
+  }
 
   return {
     isDarkTheme,

@@ -112,13 +112,11 @@ defineOptions({
 
 import { ref, onMounted, computed, watch, onUnmounted } from 'vue'
 import { highlightCode } from '../utils/highlight'
-import 'highlight.js/styles/atom-one-dark.css'
 import { useTheme } from '../utils/useTheme'
 import { getCodeBgSvg } from '../utils/svgBg'
 import { memeService, statisticsService } from '../api'
 
 const { isDarkTheme } = useTheme()
-const displayedText = ref('')
 const highlightedCode = ref('')
 const selectedMeme = ref({ code: '', language: '' })
 const fullText = computed(() => selectedMeme.value.code)
@@ -145,7 +143,7 @@ const animatedValues = ref({
 
 const statsLoaded = ref(false)
 
-const statistics = computed(() => [
+const statistics = [
   {
     key: 'totalUsers',
     label: '總用戶數',
@@ -182,24 +180,19 @@ const statistics = computed(() => [
     icon: 'pi pi-chart-line',
     color: '#26A69A',
   },
-])
+]
 
 let charIndex = 0
-let typingInterval
-let statsInterval = null
-let animationIntervals = {}
+let displayedText = ''
+let typingInterval = null
 
 onMounted(async () => {
-  await fetchRandomMeme()
-  await fetchStatistics()
   setBg()
-  // startStatsUpdates()
+  await Promise.all([fetchRandomMeme(), fetchStatistics()])
 })
 
 onUnmounted(() => {
   clearInterval(typingInterval)
-  clearInterval(statsInterval)
-  Object.values(animationIntervals).forEach(clearInterval)
 })
 
 watch(isDarkTheme, () => {
@@ -237,7 +230,7 @@ async function fetchRandomMeme() {
 function startTypewriter() {
   clearInterval(typingInterval)
   charIndex = 0
-  displayedText.value = ''
+  displayedText = ''
   highlightedCode.value = ''
 
   if (!fullText.value) {
@@ -247,10 +240,10 @@ function startTypewriter() {
 
   typingInterval = setInterval(() => {
     if (charIndex < fullText.value.length) {
-      displayedText.value += fullText.value.charAt(charIndex)
+      displayedText += fullText.value.charAt(charIndex)
       charIndex++
 
-      highlightedCode.value = highlightCode(displayedText.value, language.value)
+      highlightedCode.value = highlightCode(displayedText, language.value)
     } else {
       clearInterval(typingInterval)
     }
@@ -295,13 +288,7 @@ async function fetchStatistics() {
 
 function animateCounters() {
   Object.keys(statisticsData.value).forEach((key) => {
-    const targetValue = statisticsData.value[key]
-
-    if (animationIntervals[key]) {
-      clearInterval(animationIntervals[key])
-    }
-
-    animatedValues.value[key] = formatNumber(targetValue)
+    animatedValues.value[key] = formatNumber(statisticsData.value[key])
   })
 }
 
@@ -311,12 +298,6 @@ function formatNumber(num) {
   }
   return num.toString()
 }
-
-// function startStatsUpdates() {
-//   statsInterval = setInterval(async () => {
-//     await fetchStatistics()
-//   }, 30000)
-// }
 
 function setBg() {
   const el = document.querySelector('.code-background')

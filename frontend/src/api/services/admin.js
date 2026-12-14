@@ -1,22 +1,27 @@
 import { api } from './client'
+import { invalidateCache } from '../requestCache'
 
 export const getCategories = () => {
   return api.get('/courses/admin/categories')
 }
 
 export const createCategory = (categoryData) => {
+  invalidateCache('courses:list')
   return api.post('/courses/admin/categories', categoryData)
 }
 
 export const updateCategory = (key, categoryData) => {
+  invalidateCache('courses:list')
   return api.put(`/courses/admin/categories/${encodeURIComponent(key)}`, categoryData)
 }
 
 export const deleteCategory = (key) => {
+  invalidateCache('courses:list')
   return api.delete(`/courses/admin/categories/${encodeURIComponent(key)}`)
 }
 
 export const reorderCategories = (keys) => {
+  invalidateCache('courses:list')
   return api.put('/courses/admin/categories/reorder', { keys })
 }
 
@@ -45,14 +50,18 @@ export const getCourses = () => {
 }
 
 export const createCourse = (courseData) => {
+  invalidateCache('courses:list')
   return api.post('/courses/admin/courses', courseData)
 }
 
 export const updateCourse = (courseId, courseData) => {
+  invalidateCache('courses:list')
   return api.put(`/courses/admin/courses/${courseId}`, courseData)
 }
 
 export const deleteCourse = (courseId) => {
+  invalidateCache('courses:list')
+  invalidateCache(`courses:archives:${courseId}`)
   return api.delete(`/courses/admin/courses/${courseId}`)
 }
 export const getUsers = (params) => {

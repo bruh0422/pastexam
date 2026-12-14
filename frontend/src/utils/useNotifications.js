@@ -94,36 +94,43 @@ function dismissNotification(notification) {
   state.modalVisible = !!latestUnseenNotification.value
 }
 
+let inflightActive = null
+
 async function refreshActive() {
+  if (inflightActive) return inflightActive
   state.loadingActive = true
   errors.active = null
-  try {
-    const { data } = await notificationService.getActive()
-    state.active = Array.isArray(data)
-      ? [...data].sort((a, b) => {
-          const aTime = new Date(a.updated_at || a.created_at).getTime()
-          const bTime = new Date(b.updated_at || b.created_at).getTime()
-          return bTime - aTime
-        })
-      : []
-    // Forget notices that are no longer active so the map does not grow forever
-    const activeIds = new Set(state.active.map((notification) => String(notification.id)))
-    const kept = Object.fromEntries(
-      Object.entries(seenNotifications.value).filter(([id]) => activeIds.has(id))
-    )
-    if (Object.keys(kept).length !== Object.keys(seenNotifications.value).length) {
-      persistSeenNotifications(kept)
+  inflightActive = (async () => {
+    try {
+      const { data } = await notificationService.getActive()
+      state.active = Array.isArray(data)
+        ? [...data].sort((a, b) => {
+            const aTime = new Date(a.updated_at || a.created_at).getTime()
+            const bTime = new Date(b.updated_at || b.created_at).getTime()
+            return bTime - aTime
+          })
+        : []
+      // Forget notices that are no longer active so the map does not grow forever
+      const activeIds = new Set(state.active.map((notification) => String(notification.id)))
+      const kept = Object.fromEntries(
+        Object.entries(seenNotifications.value).filter(([id]) => activeIds.has(id))
+      )
+      if (Object.keys(kept).length !== Object.keys(seenNotifications.value).length) {
+        persistSeenNotifications(kept)
+      }
+      const latest = latestUnseenNotification.value
+      state.modalVisible = !!latest
+    } catch (error) {
+      errors.active = error
+      if (!isUnauthorizedError(error)) {
+        console.error('Failed to load active notifications:', error)
+      }
+    } finally {
+      state.loadingActive = false
+      inflightActive = null
     }
-    const latest = latestUnseenNotification.value
-    state.modalVisible = !!latest
-  } catch (error) {
-    errors.active = error
-    if (!isUnauthorizedError(error)) {
-      console.error('Failed to load active notifications:', error)
-    }
-  } finally {
-    state.loadingActive = false
-  }
+  })()
+  return inflightActive
 }
 
 async function refreshAll() {

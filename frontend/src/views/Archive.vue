@@ -194,7 +194,7 @@
           </Toolbar>
 
           <div v-if="loading" class="flex justify-content-center mt-4">
-            <ProgressSpinner class="app-progress-spinner" :strokeWidth="8" aria-label="載入中" />
+            <ProgressSpinner class="app-progress-spinner" strokeWidth="8" aria-label="載入中" />
           </div>
 
           <div v-else>
@@ -492,11 +492,9 @@ defineOptions({
 })
 
 import { ref, computed, onMounted, watch, inject, onBeforeUnmount, defineAsyncComponent } from 'vue'
-import CourseMessageBoard from '../components/CourseMessageBoard.vue'
 import { courseService, archiveService } from '../api'
 import { useMountOnce } from '../utils/useMountOnce'
 import { getCurrentUser, isAuthenticated } from '../utils/auth'
-import { useTheme } from '../utils/useTheme'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
 import { useCourseCategories } from '../utils/useCourseCategories'
@@ -509,6 +507,9 @@ import {
   setSessionJson,
 } from '../utils/storage'
 
+const CourseMessageBoard = defineAsyncComponent(
+  () => import('../components/CourseMessageBoard.vue')
+)
 const PdfPreviewModal = defineAsyncComponent(() => import('../components/PdfPreviewModal.vue'))
 const UploadArchiveDialog = defineAsyncComponent(
   () => import('../components/UploadArchiveDialog.vue')
@@ -517,7 +518,6 @@ const UploadArchiveDialog = defineAsyncComponent(
 const toast = inject('toast')
 const confirm = inject('confirm')
 
-const { isDarkTheme } = useTheme()
 const sidebarVisible = inject('sidebarVisible')
 
 // Check if we're on mobile
@@ -710,6 +710,7 @@ const menuItems = computed(() => {
       icon: category.icon || 'pi pi-fw pi-book',
       items: (coursesList.value[category.key] || [])
         .map((course) => ({
+          id: course.id,
           label: course.name,
           command: () => filterBySubject({ label: course.name, id: course.id }),
         }))
@@ -725,6 +726,7 @@ const menuItems = computed(() => {
       icon: 'pi pi-fw pi-book',
       items: list
         .map((course) => ({
+          id: course.id,
           label: course.name,
           command: () => filterBySubject({ label: course.name, id: course.id }),
         }))
@@ -744,37 +746,23 @@ const filteredCategories = computed(() => {
   const filtered = []
 
   menuItems.value.forEach((category) => {
-    const filteredItems = category.items.filter((item) => {
-      const itemLabelLower = item.label.toLowerCase().normalize('NFKC')
-      const isIncluded = itemLabelLower.includes(query)
-      return isIncluded
-    })
+    const filteredItems = category.items.filter((item) =>
+      item.label.toLowerCase().normalize('NFKC').includes(query)
+    )
 
     if (filteredItems.length > 0) {
       filtered.push({
         ...category,
-        items: filteredItems
-          .map((item) => {
-            const course = coursesList.value[getCategoryKey(category.label)].find(
-              (c) => c.name === item.label
-            )
-            return {
-              label: item.label,
-              id: course?.id,
-            }
-          })
-          .sort((a, b) => a.label.localeCompare(b.label)),
+        items: filteredItems.map((item) => ({
+          label: item.label,
+          id: item.id,
+        })),
       })
     }
   })
 
   return filtered
 })
-
-function getCategoryKey(categoryLabel) {
-  const match = dynamicCategories.value.find((cat) => cat.name === categoryLabel)
-  return match?.key || categoryLabel
-}
 
 function getCategoryKeyForCourse(courseId) {
   for (const [categoryKey, courses] of Object.entries(coursesList.value)) {
@@ -1224,8 +1212,7 @@ const allAvailableCoursesForTransfer = computed(() => {
 const availableCoursesForTransfer = ref([])
 
 const canDeleteArchive = (archive) => {
-  const currentUser = getCurrentUser()
-  if (!currentUser) return false
+  if (!userData.value) return false
 
   return isAdmin.value || Boolean(archive.isMine)
 }
@@ -1446,8 +1433,6 @@ onMounted(async () => {
     }
   }
 })
-
-watch(isDarkTheme, () => {})
 
 async function handleUploadSuccess() {
   trackEvent(EVENTS.UPLOAD_ARCHIVE, {

@@ -8,6 +8,7 @@ import {
   getSessionItem,
   getLocalItem,
 } from '../../utils/storage'
+import { clearRequestCache } from '../requestCache'
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api'
 let unauthorizedToastActive = false
@@ -16,6 +17,7 @@ let unauthorizedToastTimer = null
 export const WS_UNAUTHORIZED_CLOSE_CODE = 4401
 
 export const handleUnauthorized = ({ redirect = true } = {}) => {
+  clearRequestCache()
   try {
     removeSessionItem(STORAGE_KEYS.session.AUTH_TOKEN)
     removeLocalItem(STORAGE_KEYS.local.AUTH_TOKEN)

@@ -294,7 +294,7 @@ import { defineAsyncComponent } from 'vue'
 import { getCurrentUser, isAuthenticated, setToken } from '../utils/auth.js'
 import { isFirebaseConfigured, signInWithGoogle, signOutFirebase } from '../utils/firebase'
 import { useTheme } from '../utils/useTheme'
-import { authService } from '../api'
+import { authService, courseService } from '../api'
 import { useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import { trackEvent, EVENTS } from '../utils/analytics'
@@ -653,7 +653,6 @@ export default {
       this.aiExamDialogVisible = true
       if (!this.coursesList) {
         try {
-          const { courseService } = await import('../api')
           const { data } = await courseService.listCourses()
           this.coursesList = data
         } catch (error) {
