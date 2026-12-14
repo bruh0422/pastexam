@@ -1,6 +1,6 @@
-# 中山資工考古題系統（Cloudflare Serverless 版）
+# 中山資工考古題系統
 
-國立中山大學資訊工程學系考古題分享與練習平台，採用 **100% Cloudflare Serverless 架構**，將 Vue 3 前端靜態檔與 TypeScript 後端 API 打包於單一 Cloudflare Worker 部署，支援 GitHub 自動部署且零 CORS 問題。
+國立中山大學資訊工程學系考古題分享與練習平台（[`cse-pastexam.nsysu.club`](https://cse-pastexam.nsysu.club)），採用 **100% Cloudflare Serverless 架構**，將 Vue 3 前端 Static Assets 與 TypeScript 後端 API 打包於單一 Cloudflare Worker 部署，透過 Cloudflare Workers Builds 自動部署 GitHub `main` 分支且零 CORS 問題。
 
 ## 技術架構
 
@@ -19,7 +19,7 @@
 - **課程與考古題管理**：依年級與分類瀏覽課程、上傳 PDF 考古題至 R2、線上預覽與下載計數。
 - **考古題討論區**：每份考古題專屬留言討論區（REST 輪詢更新）。
 - **AI 模擬考題生成**：依選取之歷屆 PDF 考古題透過 Gemini API 自動產出模擬試題與參考解答。
-- **系統公告與管理後台**：管理員可管理課程、考古題、使用者（停權/復原）與系統公告。
+- **系統公告與管理後台**：管理員可管理課程、考古題、使用者（停權/復原）、API 速率限制設定與系統公告。
 
 ## 專案結構
 

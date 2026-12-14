@@ -26,6 +26,7 @@ worker/.dev.vars
 backup/
 import-data/
 __pycache__/
+.pytest_cache/
 *.pyc
 frontend/playwright/.auth
 *.temp
