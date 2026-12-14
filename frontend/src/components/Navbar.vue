@@ -292,7 +292,14 @@
 <script>
 import { defineAsyncComponent } from 'vue'
 import { getCurrentUser, isAuthenticated, setToken } from '../utils/auth.js'
-import { isFirebaseConfigured, signInWithGoogle, signOutFirebase } from '../utils/firebase'
+import {
+  completeGoogleRedirectLogin,
+  hasPendingGoogleRedirect,
+  isFirebaseConfigured,
+  preloadFirebaseAuth,
+  signInWithGoogle,
+  signOutFirebase,
+} from '../utils/firebase'
 import { useTheme } from '../utils/useTheme'
 import { authService, courseService } from '../api'
 import { useRouter } from 'vue-router'
@@ -371,6 +378,8 @@ export default {
     this.checkAuthentication()
     if (this.isAuthenticated) {
       void this.initializeNotifications()
+    } else if (this.firebaseEnabled && hasPendingGoogleRedirect()) {
+      void this.handleGoogleRedirectResult()
     }
 
     if (typeof window !== 'undefined') {
@@ -510,6 +519,9 @@ export default {
 
     openLoginDialog() {
       this.loginVisible = true
+      if (this.firebaseEnabled) {
+        void preloadFirebaseAuth()
+      }
     },
 
     closeLoginDialog() {
@@ -530,18 +542,23 @@ export default {
       }
     },
 
+    async finishGoogleLogin(idToken) {
+      const response = await authService.googleLogin(idToken)
+      setToken(response.access_token)
+      this.checkAuthentication()
+      this.closeLoginDialog()
+
+      trackEvent(EVENTS.LOGIN, { type: 'firebase-google', success: true })
+      await this.router.push('/archive')
+    },
+
     async handleGoogleLogin() {
       if (this.googleLoading || this.loading) return
       this.googleLoading = true
       try {
         const idToken = await signInWithGoogle()
-        const response = await authService.googleLogin(idToken)
-        setToken(response.access_token)
-        this.checkAuthentication()
-        this.closeLoginDialog()
-
-        trackEvent(EVENTS.LOGIN, { type: 'firebase-google', success: true })
-        await this.router.push('/archive')
+        if (!idToken) return
+        await this.finishGoogleLogin(idToken)
       } catch (error) {
         if (
           error?.code === 'auth/popup-closed-by-user' ||
@@ -550,6 +567,27 @@ export default {
           return
         }
         console.error('Login failed:', error)
+        trackEvent(EVENTS.LOGIN, { type: 'firebase-google', success: false })
+        this.toast.add({
+          severity: 'error',
+          summary: '登入失敗',
+          detail: error?.response?.data?.detail || error?.message || 'Google 登入失敗，請稍後再試',
+          life: 4000,
+        })
+      } finally {
+        this.googleLoading = false
+      }
+    },
+
+    async handleGoogleRedirectResult() {
+      if (this.googleLoading || this.loading) return
+      this.googleLoading = true
+      try {
+        const idToken = await completeGoogleRedirectLogin()
+        if (!idToken) return
+        await this.finishGoogleLogin(idToken)
+      } catch (error) {
+        console.error('Redirect login failed:', error)
         trackEvent(EVENTS.LOGIN, { type: 'firebase-google', success: false })
         this.toast.add({
           severity: 'error',

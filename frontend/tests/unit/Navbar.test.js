@@ -6,6 +6,9 @@ import Navbar from '@/components/Navbar.vue'
 const googleLoginMock = vi.hoisted(() => vi.fn())
 const loginMock = vi.hoisted(() => vi.fn())
 const isFirebaseConfiguredMock = vi.hoisted(() => vi.fn(() => true))
+const preloadFirebaseAuthMock = vi.hoisted(() => vi.fn())
+const hasPendingGoogleRedirectMock = vi.hoisted(() => vi.fn(() => false))
+const completeGoogleRedirectLoginMock = vi.hoisted(() => vi.fn(() => null))
 const signInWithGoogleMock = vi.hoisted(() => vi.fn())
 const signOutFirebaseMock = vi.hoisted(() => vi.fn())
 const logoutMock = vi.hoisted(() => vi.fn())
@@ -49,6 +52,9 @@ vi.mock('@/api', () => ({
 
 vi.mock('@/utils/firebase', () => ({
   isFirebaseConfigured: isFirebaseConfiguredMock,
+  preloadFirebaseAuth: preloadFirebaseAuthMock,
+  hasPendingGoogleRedirect: hasPendingGoogleRedirectMock,
+  completeGoogleRedirectLogin: completeGoogleRedirectLoginMock,
   signInWithGoogle: signInWithGoogleMock,
   signOutFirebase: signOutFirebaseMock,
 }))
@@ -137,6 +143,11 @@ describe('Navbar methods', () => {
     loginMock.mockReset()
     isFirebaseConfiguredMock.mockReset()
     isFirebaseConfiguredMock.mockReturnValue(true)
+    preloadFirebaseAuthMock.mockReset()
+    hasPendingGoogleRedirectMock.mockReset()
+    hasPendingGoogleRedirectMock.mockReturnValue(false)
+    completeGoogleRedirectLoginMock.mockReset()
+    completeGoogleRedirectLoginMock.mockResolvedValue(null)
     signInWithGoogleMock.mockReset()
     signOutFirebaseMock.mockReset()
     logoutMock.mockReset()
@@ -187,6 +198,7 @@ describe('Navbar methods', () => {
       googleLoading: false,
       checkAuthentication: vi.fn(),
       closeLoginDialog: vi.fn(),
+      finishGoogleLogin: Navbar.methods.finishGoogleLogin,
     }
 
     signInWithGoogleMock.mockResolvedValueOnce('firebase-id-token')
@@ -208,6 +220,62 @@ describe('Navbar methods', () => {
     expect(toastAddMock).not.toHaveBeenCalled()
   })
 
+  it('preloads Firebase auth when opening login dialog', () => {
+    const ctx = {
+      loginVisible: false,
+      firebaseEnabled: true,
+    }
+    Navbar.methods.openLoginDialog.call(ctx)
+    expect(ctx.loginVisible).toBe(true)
+    expect(preloadFirebaseAuthMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not call backend or toast when signInWithGoogle falls back to redirect', async () => {
+    const routerPush = vi.fn()
+    const ctx = {
+      toast: { add: toastAddMock },
+      router: { push: routerPush },
+      loading: false,
+      googleLoading: false,
+      checkAuthentication: vi.fn(),
+      closeLoginDialog: vi.fn(),
+      finishGoogleLogin: Navbar.methods.finishGoogleLogin,
+    }
+
+    signInWithGoogleMock.mockResolvedValueOnce(null)
+    await Navbar.methods.handleGoogleLogin.call(ctx)
+
+    expect(googleLoginMock).not.toHaveBeenCalled()
+    expect(toastAddMock).not.toHaveBeenCalled()
+    expect(ctx.closeLoginDialog).not.toHaveBeenCalled()
+    expect(ctx.googleLoading).toBe(false)
+  })
+
+  it('completes Google redirect login and navigates to /archive', async () => {
+    const routerPush = vi.fn()
+    const ctx = {
+      toast: { add: toastAddMock },
+      router: { push: routerPush },
+      loading: false,
+      googleLoading: false,
+      checkAuthentication: vi.fn(),
+      closeLoginDialog: vi.fn(),
+      finishGoogleLogin: Navbar.methods.finishGoogleLogin,
+    }
+
+    completeGoogleRedirectLoginMock.mockResolvedValueOnce('redirect-id-token')
+    googleLoginMock.mockResolvedValueOnce({ access_token: 'redirect-jwt' })
+
+    await Navbar.methods.handleGoogleRedirectResult.call(ctx)
+
+    expect(completeGoogleRedirectLoginMock).toHaveBeenCalledTimes(1)
+    expect(googleLoginMock).toHaveBeenCalledWith('redirect-id-token')
+    expect(setTokenMock).toHaveBeenCalledWith('redirect-jwt')
+    expect(ctx.closeLoginDialog).toHaveBeenCalled()
+    expect(routerPush).toHaveBeenCalledWith('/archive')
+    expect(ctx.googleLoading).toBe(false)
+  })
+
   it('handles Firebase Google login rejection with error toast', async () => {
     const routerPush = vi.fn()
     const ctx = {
@@ -217,6 +285,7 @@ describe('Navbar methods', () => {
       googleLoading: false,
       checkAuthentication: vi.fn(),
       closeLoginDialog: vi.fn(),
+      finishGoogleLogin: Navbar.methods.finishGoogleLogin,
     }
 
     toastAddMock.mockClear()
